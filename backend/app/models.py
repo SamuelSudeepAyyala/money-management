@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Numeric, String, Text, func
+from sqlalchemy import DDL, BigInteger, Boolean, Date, DateTime, ForeignKey, Numeric, String, Text, event, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -145,3 +145,15 @@ class Transfer(Base):
     note: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     user: Mapped[User] = relationship(back_populates="transfers")
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attempt_key: Mapped[str] = mapped_column(String(64), index=True)
+    attempted_at: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
+# The app creates this table itself on startup, so close it to Supabase's public API at the same moment.
+event.listen(LoginAttempt.__table__, "after_create", DDL("ALTER TABLE login_attempts ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"))

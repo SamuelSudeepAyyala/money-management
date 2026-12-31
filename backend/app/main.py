@@ -2,11 +2,12 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .login_limit import clear_login_attempts, client_address, start_login_attempt
 from .config import settings
 from .db import Base, engine, get_db
 from .dependencies import current_user
@@ -84,10 +85,12 @@ def register(payload: RegisterRequest, response: Response, db: Session = Depends
 
 
 @app.post("/api/auth/login", response_model=TokenResponse)
-def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> TokenResponse:
+def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)) -> TokenResponse:
+    attempt_key = start_login_attempt(db, payload.email, client_address(request))
     user = db.scalar(select(User).where(User.email_lookup == lookup_digest(payload.email)))
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    clear_login_attempts(db, attempt_key)
     token = create_access_token(user.id)
     attach_auth_cookie(response, token)
     return TokenResponse(access_token=token, user=user)
