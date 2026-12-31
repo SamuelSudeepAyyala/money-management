@@ -12,6 +12,7 @@ from .db import Base, engine, get_db
 from .dependencies import current_user
 from .encryption_backfill import run_encryption_backfill
 from .encryption import lookup_digest
+from .migrations import run_startup_migrations
 from .models import Account, Budget, Goal, Loan, LoanPayment, RecurringBill, Transaction, Transfer, User
 from .schemas import (
     AccountCreate,
@@ -51,6 +52,7 @@ def attach_auth_cookie(response: Response, token: str) -> None:
 @app.on_event("startup")
 def create_tables() -> None:
     Base.metadata.create_all(bind=engine)
+    run_startup_migrations(engine)
     run_encryption_backfill()
 
 
@@ -358,7 +360,7 @@ def list_recurring_bills(user: User = Depends(current_user), db: Session = Depen
 
 @app.post("/api/recurring-bills", response_model=RecurringBillResponse, status_code=status.HTTP_201_CREATED)
 def create_recurring_bill(payload: RecurringBillCreate, user: User = Depends(current_user), db: Session = Depends(get_db)) -> RecurringBill:
-    bill = RecurringBill(user_id=user.id, **payload.model_dump())
+    bill = RecurringBill(user_id=user.id, schedule_anchor=payload.next_due, **payload.model_dump())
     db.add(bill)
     db.commit()
     db.refresh(bill)
@@ -370,6 +372,8 @@ def update_recurring_bill(bill_id: int, payload: RecurringBillCreate, user: User
     bill = db.scalar(select(RecurringBill).where(RecurringBill.id == bill_id, RecurringBill.user_id == user.id, RecurringBill.is_archived.is_(False)))
     if not bill:
         raise HTTPException(status_code=404, detail="Recurring bill not found")
+    if (payload.next_due, payload.frequency) != (bill.next_due, bill.frequency):
+        bill.schedule_anchor = payload.next_due
     for field, value in payload.model_dump().items():
         setattr(bill, field, value)
     db.commit()
@@ -377,15 +381,23 @@ def update_recurring_bill(bill_id: int, payload: RecurringBillCreate, user: User
     return bill
 
 
-def advance_due_date(due: date, frequency: str) -> date:
-    """Move a due date forward one billing period, clamping to the last day of shorter months."""
+def advance_due_date(due: date, frequency: str, anchor: date) -> date:
+    """Return the first scheduled date after `due`.
+
+    Monthly and yearly bills keep the anchor's day, clamped to the last day of shorter
+    months, so a bill due on the 31st returns to the 31st after February.
+    """
     if frequency == "weekly":
         return due + timedelta(days=7)
-    if frequency == "yearly":
-        year, month = due.year + 1, due.month
-    else:
-        year, month = due.year + due.month // 12, due.month % 12 + 1
-    return date(year, month, min(due.day, monthrange(year, month)[1]))
+    year, month = due.year, anchor.month if frequency == "yearly" else due.month
+    while True:
+        scheduled = date(year, month, min(anchor.day, monthrange(year, month)[1]))
+        if scheduled > due:
+            return scheduled
+        if frequency == "yearly":
+            year += 1
+        else:
+            year, month = year + month // 12, month % 12 + 1
 
 
 @app.post("/api/recurring-bills/{bill_id}/pay", response_model=RecurringBillResponse)
@@ -397,9 +409,11 @@ def pay_recurring_bill(bill_id: int, payload: RecurringBillPaymentCreate, user: 
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
     transaction = Transaction(user_id=user.id, account_id=account.id, transaction_type="expense", amount=bill.amount, name=bill.name, category=bill.category, occurred_on=payload.occurred_on, notes="Recurring bill payment")
-    next_due = bill.next_due
+    bill.schedule_anchor = bill.schedule_anchor or bill.next_due
+    # A payment always settles the current occurrence, even when it is made before the due date.
+    next_due = advance_due_date(bill.next_due, bill.frequency, bill.schedule_anchor)
     while next_due <= payload.occurred_on:
-        next_due = advance_due_date(next_due, bill.frequency)
+        next_due = advance_due_date(next_due, bill.frequency, bill.schedule_anchor)
     bill.next_due = next_due
     bill.last_status = "paid"
     bill.last_occurrence = payload.occurred_on
@@ -418,7 +432,8 @@ def update_recurring_bill_status(bill_id: int, payload: RecurringBillStatusCreat
         raise HTTPException(status_code=409, detail="This bill occurrence already has a status")
     bill.last_status = payload.status
     bill.last_occurrence = payload.occurrence_on
-    bill.next_due = advance_due_date(bill.next_due, bill.frequency) if payload.status == "skipped" else payload.next_due
+    bill.schedule_anchor = bill.schedule_anchor or bill.next_due
+    bill.next_due = advance_due_date(bill.next_due, bill.frequency, bill.schedule_anchor) if payload.status == "skipped" else payload.next_due
     db.commit()
     db.refresh(bill)
     return bill
