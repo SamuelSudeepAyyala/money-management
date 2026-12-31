@@ -44,6 +44,8 @@ The Accounts page can link a bank through [Plaid](https://plaid.com), which then
 
 Signing in happens on Plaid's own page, so MoneyFlow never sees the bank password. The access token is stored encrypted. Plaid calls `/api/bank/webhook` when there is something new, and MoneyFlow also checks when the app or a widget is opened and the last check is over six hours old.
 
+**Refresh balances** asks each bank for its live balance through `/accounts/balance/get`. Plaid bills each successful call, so the backend allows one per bank every five minutes (one minute after a failure) and records every call in `bank_balance_calls`. The Accounts page shows how many were made this month. Everything else uses Plaid's stored balances, which are about a day old, and never replaces a newer live one. The Plaid plan must include Balance.
+
 Test banks only go into new accounts whose names start with "Test". Disconnecting a test bank deletes those accounts.
 
 ## Backend development

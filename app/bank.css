@@ -5,9 +5,15 @@
 .bank-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .bank-title strong,.bank-title small{display:block}
 .bank-title strong{font-size:13px}
-.bank-title small,.bank-accounts,.bank-hint{color:var(--muted);font-size:11px;line-height:1.5}
+.bank-title small,.bank-balances small,.bank-hint{color:var(--muted);font-size:11px;line-height:1.5}
 .bank-title small{margin-top:3px}
-.bank-accounts{margin:8px 0 0}
+.bank-balances{list-style:none;margin:8px 0 0;padding:0}
+.bank-balances li{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:8px 0;font-size:12px}
+.bank-balances small{display:block;margin-top:3px}
+.bank-balances .bank-amounts{text-align:right;flex-shrink:0}
+.bank-balances b{font:600 14px 'Space Grotesk'}
+.bank-balances.refreshing .bank-amounts{opacity:.55}
+.bank-panel .panel-heading .text-button:disabled{color:var(--muted);cursor:default}
 .bank-choose p{color:var(--muted);font-size:12px;line-height:1.5;margin:12px 0}
 .bank-choose label{display:block;font-size:12px;font-weight:700;color:#65708a;margin:12px 0}
 .bank-choose select{display:block;width:100%;border:1px solid var(--line);border-radius:8px;padding:11px;margin-top:7px;font:16px 'DM Sans';color:var(--ink);background:#fff}

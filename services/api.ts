@@ -13,9 +13,9 @@ export type ApiGoal = { id: number; name: string; target_amount: number; current
 
 export type ApiWidgetKey = { id: number; name: string; created_at: string; last_used_on?: string | null };
 
-export type ApiBankAccount = { id: number; name: string; mask: string | null; account_type: string; account_id: number | null };
-export type ApiBankConnection = { id: number; institution: string; status: "choose" | "active" | "login_required" | "error"; synced_at: string | null; accounts: ApiBankAccount[] };
-export type ApiBank = { available: boolean; test_mode: boolean; waiting: boolean; message: string | null; connections: ApiBankConnection[] };
+export type ApiBankAccount = { id: number; name: string; mask: string | null; account_type: string; currency: string; account_id: number | null; available: string | null; current: string | null; balance_at: string | null };
+export type ApiBankConnection = { id: number; institution: string; status: "choose" | "active" | "login_required" | "error"; synced_at: string | null; refreshing: boolean; refresh_available_at: string | null; refresh_error: string | null; accounts: ApiBankAccount[] };
+export type ApiBank = { available: boolean; test_mode: boolean; waiting: boolean; message: string | null; live_calls_this_month: number; connections: ApiBankConnection[] };
 export type BankChoice = { id: number; action: "new" | "existing" | "skip"; account_id?: number };
 
 export const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
@@ -58,7 +58,7 @@ export const bankApi = {
   link: (connection_id?: number) => request<{ url: string }>("/api/bank/link", { method: "POST", body: JSON.stringify({ connection_id }) }),
   finish: () => request<ApiBank>("/api/bank/finish", { method: "POST" }),
   choose: (id: number, choices: BankChoice[]) => request<ApiBank>(`/api/bank/connections/${id}/accounts`, { method: "PUT", body: JSON.stringify({ choices }) }),
-  sync: () => request<ApiBank>("/api/bank/sync", { method: "POST" }),
+  refresh: () => request<ApiBank>("/api/bank/refresh", { method: "POST" }),
   disconnect: (id: number) => request<ApiBank>(`/api/bank/connections/${id}`, { method: "DELETE" })
 };
 

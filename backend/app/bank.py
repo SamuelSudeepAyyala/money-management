@@ -8,6 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from . import plaid
+from .bank_refresh import live_calls_this_month, refresh_banks, refresh_state
 from .bank_sync import lock_user, save_accounts, stale_connections, sync_connection, sync_in_background, utc
 from .config import settings
 from .db import SessionLocal, get_db
@@ -51,8 +52,9 @@ def bank_state(db: Session, user: User, message: str | None = None) -> dict[str,
         "test_mode": settings.plaid_env == "sandbox",
         "waiting": any(item.link_token for item in connections),
         "message": message,
+        "live_calls_this_month": live_calls_this_month(db, user.id),
         "connections": [
-            {"id": item.id, "institution": item.institution or "Your bank", "status": item.status, "synced_at": item.synced_at, "accounts": [account for account in accounts if account.connection_id == item.id]}
+            {"id": item.id, "institution": item.institution or "Your bank", "status": item.status, "synced_at": item.synced_at, **refresh_state(item), "accounts": [account for account in accounts if account.connection_id == item.id]}
             for item in connections if item.status != "linking"
         ],
     }
@@ -123,7 +125,7 @@ def collect_finished_links(db: Session, user: User) -> str | None:
     # A commit above may have let another request in, so read the current rows again.
     for connection in db.scalars(select(BankConnection).where(BankConnection.user_id == user.id, BankConnection.status == "choose").execution_options(populate_existing=True)).all():
         try:
-            save_accounts(db, connection, plaid.call("/accounts/get", access_token=connection.access_token)["accounts"])
+            save_accounts(db, connection, plaid.call("/accounts/get", access_token=connection.access_token)["accounts"], datetime.now(timezone.utc))
         except plaid.PlaidError as error:
             raise unreachable(error) from error
         db.flush()
@@ -222,6 +224,14 @@ def choose_accounts(connection_id: int, payload: BankAccountChoices, user: User 
 def sync_now(user: User = Depends(bank_user), db: Session = Depends(get_db)) -> dict[str, Any]:
     for connection in db.scalars(select(BankConnection).where(BankConnection.user_id == user.id)).all():
         sync_connection(db, connection)
+    return bank_state(db, user)
+
+
+@router.post("/refresh", response_model=BankStateResponse)
+def refresh_balances(user: User = Depends(bank_user), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Ask every bank for its balance right now. Plaid bills each call, so a bank in its cooldown is left out."""
+    refresh_banks(db, user.id)
+    db.expire_all()
     return bank_state(db, user)
 
 

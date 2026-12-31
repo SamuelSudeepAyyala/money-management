@@ -185,6 +185,10 @@ class BankConnection(Base):
     cursor: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Live balance refresh: set while one runs, when the next is allowed, and Plaid's code if the last one failed.
+    refresh_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    refresh_error: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -201,7 +205,11 @@ class BankAccount(Base):
     mask: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
     account_type: Mapped[str] = mapped_column(EncryptedString())
     currency: Mapped[str] = mapped_column(EncryptedString())
+    # The current balance, negative when money is owed. available is what can be spent, so for a card it is the credit left.
     balance: Mapped[Decimal | None] = mapped_column(EncryptedDecimal(), nullable=True)
+    available: Mapped[Decimal | None] = mapped_column(EncryptedDecimal(), nullable=True)
+    # When the bank gave these balances, which can be well before the app asked Plaid for them.
+    balance_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class BankTransaction(Base):
@@ -224,6 +232,18 @@ class BankTransaction(Base):
     transfer: Mapped[Transfer | None] = relationship()
 
 
+class BankBalanceCall(Base):
+    """One live balance call, kept after the bank is unlinked so that the monthly cost can be checked. Outcome: success, failed or unknown."""
+
+    __tablename__ = "bank_balance_calls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    connection_id: Mapped[int | None] = mapped_column(ForeignKey("bank_connections.id", ondelete="SET NULL"), index=True, nullable=True)
+    called_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(String(10))
+
+
 # The app creates these tables itself on startup, so close them to Supabase's public API at the same moment.
-for table in (LoginAttempt.__table__, WidgetKey.__table__, BankConnection.__table__, BankAccount.__table__, BankTransaction.__table__):
+for table in (LoginAttempt.__table__, WidgetKey.__table__, BankConnection.__table__, BankAccount.__table__, BankTransaction.__table__, BankBalanceCall.__table__):
     event.listen(table, "after_create", DDL(f"ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"))

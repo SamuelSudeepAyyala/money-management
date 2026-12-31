@@ -278,7 +278,11 @@ class BankAccountResponse(BaseModel):
     name: str
     mask: str | None
     account_type: str
+    currency: str
     account_id: int | None
+    available: Decimal | None
+    current: Decimal | None = Field(validation_alias="balance")
+    balance_at: datetime | None
 
 
 class BankConnectionResponse(BaseModel):
@@ -286,6 +290,9 @@ class BankConnectionResponse(BaseModel):
     institution: str
     status: str
     synced_at: datetime | None
+    refreshing: bool
+    refresh_available_at: datetime | None
+    refresh_error: str | None
     accounts: list[BankAccountResponse]
 
 
@@ -294,4 +301,5 @@ class BankStateResponse(BaseModel):
     test_mode: bool = False
     waiting: bool = False
     message: str | None = None
+    live_calls_this_month: int = 0
     connections: list[BankConnectionResponse] = []
