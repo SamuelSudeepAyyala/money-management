@@ -2,6 +2,7 @@ import hashlib
 import json
 import time
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -68,7 +69,7 @@ class FakePlaid:
 
 @pytest.fixture()
 def bank(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakePlaid]:
-    email = f"{request.node.name.replace('_', '-')[:50]}@example.com"
+    email = f"bank{hashlib.sha256(request.node.name.encode()).hexdigest()[:20]}@example.com"
     monkeypatch.setattr(settings, "plaid_client_id", "id")
     monkeypatch.setattr(settings, "plaid_secret", "secret")
     monkeypatch.setattr(settings, "bank_link_emails", email.upper())
@@ -206,6 +207,26 @@ def test_unfinished_and_repeated_links(bank: FakePlaid) -> None:
     assert state["message"] == "That bank is already linked." and len(state["connections"]) == 1
     removed = [body["access_token"] for path, body in bank.calls if path == "/item/remove"]
     assert len(removed) == 1 and removed[0].endswith("-2")
+
+
+@pytest.mark.parametrize("left_over", ["environment", "age"])
+def test_abandoned_sign_in_never_blocks_a_new_one(bank: FakePlaid, monkeypatch: pytest.MonkeyPatch, left_over: str) -> None:
+    bank.finished = False
+    ok(client.post("/api/bank/link", json={}))
+    with SessionLocal() as db:
+        connection = db.scalars(select(BankConnection).order_by(BankConnection.id.desc())).first()
+        if left_over == "environment":
+            connection.link_token = "link-sandbox-123"
+        else:
+            connection.created_at = datetime.now(timezone.utc) - timedelta(days=2)
+        db.commit()
+    monkeypatch.setattr(settings, "plaid_env", "production")
+    bank.fail["/link/token/get"] = "INVALID_INPUT"
+    assert not ok(client.post("/api/bank/finish"))["waiting"]
+    ok(client.post("/api/bank/link", json={}))
+    bank.fail.clear()
+    bank.finished = True
+    assert len(ok(client.post("/api/bank/finish"))["connections"]) == 1
 
 
 def test_disconnect_keeps_real_records_and_clears_test_ones(bank: FakePlaid) -> None:
