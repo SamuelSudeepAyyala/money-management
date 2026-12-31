@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from . import plaid
 from .bank_refresh import live_calls_this_month, refresh_banks, refresh_state
-from .bank_sync import lock_user, save_accounts, stale_connections, sync_connection, sync_in_background, utc
+from .bank_sync import catch_up, claim_overdue_connections, lock_user, save_accounts, stale_connections, sync_connection, sync_in_background, utc
 from .config import settings
 from .db import SessionLocal, get_db
 from .dependencies import current_user
@@ -263,4 +263,12 @@ async def webhook(request: Request, background: BackgroundTasks, plaid_verificat
     connection_id = await run_in_threadpool(connection_for_webhook, await request.body(), plaid_verification)
     if connection_id:
         background.add_task(sync_in_background, connection_id)
+    return {"status": "ok"}
+
+
+@router.post("/catch-up")
+def start_catch_up(background: BackgroundTasks, db: Session = Depends(get_db)) -> dict[str, str]:
+    """Supabase calls this daily, in case Plaid's messages were missed. It needs no sign-in: it returns nothing private and only starts updates that are overdue."""
+    if settings.bank_link_ready:
+        background.add_task(catch_up, claim_overdue_connections(db))
     return {"status": "ok"}

@@ -9,7 +9,7 @@ from typing import Any
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from test_api import client
 
@@ -95,6 +95,9 @@ def bank(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Ite
     client.headers["Authorization"] = f"Bearer {token}"
     yield fake
     del client.headers["Authorization"]
+    with SessionLocal() as db:  # The catch-up covers every user, so leave no banks for the next test.
+        db.execute(delete(BankConnection))
+        db.commit()
 
 
 def ok(response: Any) -> Any:
@@ -338,6 +341,81 @@ def test_widget_refresh_updates_a_stale_bank(bank: FakePlaid) -> None:
         db.commit()
     ok(client.get("/api/widget/summary?today=2026-10-06", headers=headers))
     assert ok(client.get("/api/widget/summary?today=2026-10-06", headers=headers))["spending"] == "20.00"
+
+
+def set_times(connection_id: int, synced_hours: float, checked_hours: float | None = None, status: str = "active") -> None:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        connection = db.get(BankConnection, connection_id)
+        connection.synced_at = now - timedelta(hours=synced_hours)
+        connection.checked_at = now - timedelta(hours=synced_hours if checked_hours is None else checked_hours)
+        connection.status = status
+        db.commit()
+
+
+def catch_up(bank: FakePlaid) -> int:
+    """Run the daily job as the scheduler does, without signing in. Returns how many banks it asked Plaid about."""
+    bank.calls.clear()
+    response = client.post("/api/bank/catch-up", headers={"Authorization": ""})
+    assert (response.status_code, response.json()) == (200, {"status": "ok"})
+    return sum(path == "/accounts/get" for path, _ in bank.calls)
+
+
+def test_catch_up_imports_what_a_missed_webhook_left_behind(bank: FakePlaid) -> None:
+    connection = connect()
+    bank.add(bank.tx("1", "20.00"))
+    assert catch_up(bank) == 0  # Just synced.
+    assert entries() == []
+    set_times(connection["id"], 21)
+    assert catch_up(bank) == 1
+    assert len(entries()) == 1
+    assert catch_up(bank) == 0
+    assert len(entries()) == 1
+
+
+def test_catch_up_skips_banks_that_need_the_user(bank: FakePlaid, monkeypatch: pytest.MonkeyPatch) -> None:
+    connection = connect()
+    for status in ("login_required", "choose", "linking"):
+        set_times(connection["id"], 48, status=status)
+        assert catch_up(bank) == 0
+    set_times(connection["id"], 48)
+    monkeypatch.setattr(settings, "plaid_secret", "")
+    assert catch_up(bank) == 0
+
+
+def test_catch_up_tries_a_failed_bank_again_but_not_at_once(bank: FakePlaid) -> None:
+    connection = connect()
+    set_times(connection["id"], 21)
+    bank.fail["/accounts/get"] = "INTERNAL_SERVER_ERROR"
+    assert catch_up(bank) == 1
+    assert catch_up(bank) == 0
+    del bank.fail["/accounts/get"]
+    set_times(connection["id"], 21, checked_hours=0.5, status="error")
+    assert catch_up(bank) == 1
+    assert ok(client.get("/api/bank"))["connections"][-1]["status"] == "active"
+
+
+def test_catch_up_continues_after_one_bank_breaks(bank: FakePlaid, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    first = connect()
+    monkeypatch.setattr(bank, "accounts", [{**item, "mask": "9999"} for item in bank.accounts])
+    second = connect()
+    assert first["id"] != second["id"]
+    bank.add(bank.tx("1", "20.00"))
+    for item in (first, second):
+        set_times(item["id"], 21)
+    updates = plaid.transaction_updates
+    seen = []
+
+    def breaks_once(token: str, cursor: str | None) -> Any:
+        seen.append(token)
+        if len(seen) == 1:
+            raise RuntimeError("private detail")
+        return updates(token, cursor)
+
+    monkeypatch.setattr(plaid, "transaction_updates", breaks_once)
+    assert catch_up(bank) == 2
+    assert len(set(seen)) == 2
+    assert "RuntimeError" in caplog.text and "private detail" not in caplog.text
 
 
 def test_sync_restarts_when_pages_change(monkeypatch: pytest.MonkeyPatch) -> None:
