@@ -1,3 +1,5 @@
+import { clearSessionToken, readSessionToken, saveSessionToken } from "./session";
+
 export type ApiUser = { id: number; email: string; display_name: string };
 export type ApiAccount = { id: number; name: string; account_type: string; currency: string; opening_balance: number; is_archived?: boolean };
 export type ApiTransfer = { id: number; from_account_id: number; to_account_id: number; amount: number; occurred_on: string; note?: string };
@@ -12,19 +14,30 @@ export type ApiGoal = { id: number; name: string; target_amount: number; current
 export const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...options.headers } });
+  const token = readSessionToken();
+  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers } });
   if (!response.ok) {
+    // Only drop the token this request used, so a late reply can't sign out a newer session.
+    if (response.status === 401 && token && token === readSessionToken()) clearSessionToken();
     const body = await response.json().catch(() => null) as { detail?: string } | null;
     throw new Error(body?.detail || "The request could not be completed.");
   }
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
 
+type AuthResult = { access_token: string; user: ApiUser };
+
+async function startSession(path: string, body: Record<string, string>): Promise<{ user: ApiUser }> {
+  const result = await request<AuthResult>(path, { method: "POST", body: JSON.stringify(body) });
+  saveSessionToken(result.access_token);
+  return { user: result.user };
+}
+
 export const authApi = {
   me: () => request<ApiUser>("/api/me"),
-  login: (email: string, password: string) => request<{ user: ApiUser }>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
-  register: (email: string, password: string, display_name: string) => request<{ user: ApiUser }>("/api/auth/register", { method: "POST", body: JSON.stringify({ email, password, display_name }) }),
-  logout: () => request<void>("/api/auth/logout", { method: "POST" })
+  login: (email: string, password: string) => startSession("/api/auth/login", { email, password }),
+  register: (email: string, password: string, display_name: string) => startSession("/api/auth/register", { email, password, display_name }),
+  logout: () => request<void>("/api/auth/logout", { method: "POST" }).finally(clearSessionToken)
 };
 
 export const financeApi = {
