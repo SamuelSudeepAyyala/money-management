@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
@@ -7,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from . import plaid
-from .bank_sync import lock_user, save_accounts, stale_connections, sync_connection, sync_in_background
+from .bank_sync import lock_user, save_accounts, stale_connections, sync_connection, sync_in_background, utc
 from .config import settings
 from .db import SessionLocal, get_db
 from .dependencies import current_user
@@ -70,11 +71,24 @@ def remove_at_plaid(connection: BankConnection) -> None:
             raise unreachable(error) from error
 
 
+def is_dead_link(connection: BankConnection) -> bool:
+    """True for a sign-in left over from the other Plaid environment, or a first sign-in never finished within a day."""
+    environment = (connection.link_token or "").split("-")[1:2]
+    if environment and environment[0] in plaid.HOSTS and environment[0] != settings.plaid_env:
+        return True
+    return connection.status == "linking" and utc(connection.created_at) < datetime.now(timezone.utc) - timedelta(days=1)
+
+
 def collect_finished_links(db: Session, user: User) -> str | None:
     """Pick up banks the user signed in to on Plaid's page. Returns a message if one could not be added."""
     lock_user(db, user.id)
     message = None
     for connection in db.scalars(select(BankConnection).where(BankConnection.user_id == user.id, BankConnection.link_token.is_not(None))).all():
+        if is_dead_link(connection):
+            connection.link_token = None
+            if connection.status == "linking":
+                db.delete(connection)
+            continue
         try:
             sessions = plaid.call("/link/token/get", link_token=connection.link_token).get("link_sessions") or []
         except plaid.PlaidError as error:
