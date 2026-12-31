@@ -4,6 +4,7 @@ import "./workspace.css";
 import "./interaction-fixes.css";
 import "./feature-fixes.css";
 import "./loan-fixes.css";
+import "./widgets.css";
 
 const pagesPath = process.env.GITHUB_PAGES === "true" ? "/money-management" : "";
 
