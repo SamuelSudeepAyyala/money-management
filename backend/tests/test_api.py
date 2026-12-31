@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["DATABASE_URL"] = "sqlite:///./test_moneyflow.db"
 os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough"
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -91,8 +92,8 @@ def test_register_login_and_private_records() -> None:
     assert paid.status_code == 200 and paid.json()["next_due"] == "2026-10-15"
     assert client.get("/api/transactions", headers=headers).json()[0]["name"] == "Rent"
     assert client.put(f"/api/recurring-bills/{bill.json()['id']}", headers=headers, json={"name": "Updated rent", "amount": "1500.00", "category": "Housing", "frequency": "monthly", "next_due": "2026-09-16"}).status_code == 200
-    skipped = client.post(f"/api/recurring-bills/{bill.json()['id']}/status", headers=headers, json={"status": "skipped", "occurrence_on": "2026-09-16", "next_due": "2026-09-17"})
-    assert skipped.status_code == 200 and skipped.json()["last_status"] == "skipped"
+    skipped = client.post(f"/api/recurring-bills/{bill.json()['id']}/status", headers=headers, json={"status": "skipped", "occurrence_on": "2026-09-16"})
+    assert skipped.status_code == 200 and skipped.json()["last_status"] == "skipped" and skipped.json()["next_due"] == "2026-10-16"
     assert client.post(f"/api/recurring-bills/{bill.json()['id']}/status", headers=headers, json={"status": "postponed", "occurrence_on": "2026-09-16", "next_due": "2026-09-23"}).status_code == 409
     assert client.delete(f"/api/recurring-bills/{bill.json()['id']}", headers=headers).status_code == 204
 
@@ -139,3 +140,63 @@ def test_stored_records_with_unlisted_categories_still_load() -> None:
     new_bill = {"name": "New", "amount": "10.00", "category": "Retired category", "frequency": "monthly", "next_due": "2026-10-01"}
     assert client.post("/api/transactions", headers=headers, json=new_transaction).status_code == 422
     assert client.post("/api/recurring-bills", headers=headers, json=new_bill).status_code == 422
+
+
+@pytest.fixture(scope="module")
+def bill_headers() -> dict[str, str]:
+    registered = client.post("/api/auth/register", json={"email": "bills@example.com", "display_name": "Bills", "password": "a-strong-password-123"})
+    return {"Authorization": f"Bearer {registered.json()['access_token']}"}
+
+
+def create_bill(headers: dict[str, str], frequency: str, next_due: str) -> int:
+    return client.post("/api/recurring-bills", headers=headers, json={"name": "Bill", "amount": "10.00", "frequency": frequency, "next_due": next_due}).json()["id"]
+
+
+@pytest.mark.parametrize(("frequency", "due", "expected"), [
+    ("weekly", "2026-01-15", "2026-01-22"),
+    ("weekly", "2026-12-28", "2027-01-04"),
+    ("monthly", "2026-01-15", "2026-02-15"),
+    ("monthly", "2026-01-31", "2026-02-28"),
+    ("monthly", "2028-01-31", "2028-02-29"),
+    ("monthly", "2026-03-31", "2026-04-30"),
+    ("monthly", "2026-12-31", "2027-01-31"),
+    ("yearly", "2026-01-15", "2027-01-15"),
+    ("yearly", "2028-02-29", "2029-02-28"),
+])
+def test_skip_and_pay_advance_one_billing_period(bill_headers: dict[str, str], frequency: str, due: str, expected: str) -> None:
+    skipped_id = create_bill(bill_headers, frequency, due)
+    # Older clients still send their own next_due, which must not win over the bill's frequency.
+    skipped = client.post(f"/api/recurring-bills/{skipped_id}/status", headers=bill_headers, json={"status": "skipped", "occurrence_on": due, "next_due": due})
+    assert skipped.status_code == 200 and skipped.json()["next_due"] == expected
+
+    account_id = client.post("/api/accounts", headers=bill_headers, json={"name": "Checking", "account_type": "checking", "currency": "USD", "opening_balance": "100.00"}).json()["id"]
+    paid = client.post(f"/api/recurring-bills/{create_bill(bill_headers, frequency, due)}/pay", headers=bill_headers, json={"account_id": account_id, "occurred_on": due})
+    assert paid.status_code == 200 and paid.json()["next_due"] == expected
+
+
+def test_postpone_uses_the_requested_date(bill_headers: dict[str, str]) -> None:
+    url = f"/api/recurring-bills/{create_bill(bill_headers, 'monthly', '2026-01-15')}/status"
+    assert client.post(url, headers=bill_headers, json={"status": "postponed", "occurrence_on": "2026-01-15"}).status_code == 422
+    postponed = client.post(url, headers=bill_headers, json={"status": "postponed", "occurrence_on": "2026-01-15", "next_due": "2026-01-22"})
+    assert postponed.status_code == 200 and postponed.json()["next_due"] == "2026-01-22"
+
+
+def test_export_contains_only_own_transfers() -> None:
+    def register_with_transfer(email: str, amount: str, note: str) -> tuple[dict[str, str], dict[str, object]]:
+        token = client.post("/api/auth/register", json={"email": email, "display_name": "Exporter", "password": "a-strong-password-123"}).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        account_ids = [client.post("/api/accounts", headers=headers, json={"name": name, "account_type": "checking", "currency": "USD", "opening_balance": "100.00"}).json()["id"] for name in ("Checking", "Savings")]
+        transfer = client.post("/api/transfers", headers=headers, json={"from_account_id": account_ids[0], "to_account_id": account_ids[1], "amount": amount, "occurred_on": "2026-09-02", "note": note})
+        assert transfer.status_code == 201
+        return headers, transfer.json()
+
+    owner_headers, owner_transfer = register_with_transfer("export-owner@example.com", "10.00", "Owner savings")
+    other_headers, other_transfer = register_with_transfer("export-other@example.com", "20.00", "Other savings")
+
+    for headers, expected in ((owner_headers, owner_transfer), (other_headers, other_transfer)):
+        response = client.get("/api/export", headers=headers)
+        assert response.status_code == 200
+        exported = response.json()["transfers"]
+        assert len(exported) == 1
+        for field in ("id", "from_account_id", "to_account_id", "amount", "occurred_on", "note"):
+            assert exported[0][field] == expected[field]
