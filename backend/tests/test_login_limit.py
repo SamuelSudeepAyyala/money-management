@@ -72,3 +72,25 @@ def test_parallel_guesses_cannot_pass_the_limit() -> None:
         statuses = [reply.status_code for reply in pool.map(lambda _: sign_in("wrong"), range(16))]
     assert set(statuses) <= {401, 429}
     assert statuses.count(401) <= 5
+
+
+def test_changing_address_cannot_pass_the_account_limit() -> None:
+    assert [sign_in("wrong", address=f"198.51.100.{index}").status_code for index in range(20)] == [401] * 20
+    blocked = sign_in(PASSWORD, address="198.51.100.200")
+    assert blocked.status_code == 429
+    assert 0 < int(blocked.headers["Retry-After"]) <= 900
+    assert sign_in(PASSWORD, email="other-limit@example.com", address="198.51.100.200").status_code == 200
+
+
+def test_one_address_cannot_use_up_the_account_limit() -> None:
+    for _ in range(40):
+        sign_in("wrong")
+    assert sign_in(PASSWORD, address="203.0.113.2").status_code == 200
+
+
+def test_signing_in_keeps_failed_tries_from_other_addresses() -> None:
+    for index in range(19):
+        sign_in("wrong", address=f"198.51.100.{index}")
+    assert sign_in(PASSWORD).status_code == 200
+    assert sign_in("wrong", address="198.51.100.19").status_code == 401
+    assert sign_in(PASSWORD).status_code == 429
