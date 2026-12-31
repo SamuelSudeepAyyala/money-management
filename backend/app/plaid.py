@@ -21,14 +21,14 @@ class PlaidError(Exception):
         self.code = code
 
 
-def call(path: str, **body: Any) -> dict[str, Any]:
+def call(path: str, timeout: float = 30, **body: Any) -> dict[str, Any]:
     """Send one request to Plaid. Errors carry only Plaid's code, never the tokens that were sent."""
     try:
         response = httpx.post(
             HOSTS[settings.plaid_env] + path,
             json=body,
             headers={"PLAID-CLIENT-ID": settings.plaid_client_id, "PLAID-SECRET": settings.plaid_secret, "Plaid-Version": "2020-09-14"},
-            timeout=30,
+            timeout=timeout,
         )
         # Decimal keeps amounts exact.
         data = response.json(parse_float=Decimal)

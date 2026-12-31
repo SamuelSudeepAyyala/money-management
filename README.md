@@ -46,6 +46,8 @@ Signing in happens on Plaid's own page, so MoneyFlow never sees the bank passwor
 
 Once a day Supabase's scheduler also calls `/api/bank/catch-up`, which updates any bank with no successful update in the last 20 hours. The schedule is in `backend/migrations/014_bank_catch_up_schedule.sql`. Run that file only after the backend with this endpoint is deployed.
 
+**Refresh balances** asks each bank for its live balance through `/accounts/balance/get`. Plaid bills each successful call, so the backend allows one per bank every five minutes (one minute after a failure) and records every call in `bank_balance_calls`. The Accounts page shows how many were made this month. Everything else uses Plaid's stored balances, which are about a day old, and never replaces a newer live one. The Plaid plan must include Balance.
+
 Test banks only go into new accounts whose names start with "Test". Disconnecting a test bank deletes those accounts.
 
 ## Backend development

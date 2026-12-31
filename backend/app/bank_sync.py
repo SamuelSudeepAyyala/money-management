@@ -30,7 +30,8 @@ def lock_user(db: Session, user_id: int) -> None:
     db.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 
-def save_accounts(db: Session, connection: BankConnection, accounts: list[dict[str, Any]]) -> dict[str, BankAccount]:
+def save_accounts(db: Session, connection: BankConnection, accounts: list[dict[str, Any]], as_of: datetime | None) -> dict[str, BankAccount]:
+    """Save accounts and their balances. as_of is when the bank gave the balances, or None if Plaid doesn't say."""
     known = {item.plaid_lookup: item for item in db.scalars(select(BankAccount).where(BankAccount.connection_id == connection.id))}
     for item in accounts:
         # Loans are tracked on MoneyFlow's own Loans page.
@@ -47,11 +48,26 @@ def save_accounts(db: Session, connection: BankConnection, accounts: list[dict[s
         kinds = {"credit": "credit card", "investment": "investment", "brokerage": "investment"}
         saved.account_type = kinds.get(item["type"]) or ("savings" if item.get("subtype") in {"savings", "cd", "money market", "hsa"} else "checking")
         saved.currency = balances.get("iso_currency_code") or "USD"
-        amount = balances.get("current") if balances.get("current") is not None else balances.get("available")
-        if amount is not None:
-            amount = Decimal(amount).quantize(Decimal("0.01"))
-            saved.balance = -amount if item["type"] == "credit" else amount
+        current, available = (None if balances.get(key) is None else Decimal(balances[key]).quantize(Decimal("0.01")) for key in ("current", "available"))
+        given_at = datetime.fromisoformat(balances["last_updated_datetime"]) if balances.get("last_updated_datetime") else as_of
+        # Plaid's stored copy can be a day old, so it must not replace a newer live balance.
+        is_older = saved.balance_at is not None and (given_at is None or utc(given_at) < utc(saved.balance_at))
+        if is_older or (current is None and available is None):
+            continue
+        saved.balance = -current if current is not None and item["type"] == "credit" else current
+        saved.available = available
+        saved.balance_at = given_at
     return known
+
+
+def cached_balances_time(access_token: str) -> datetime | None:
+    """When Plaid last heard from the bank, which is how old the balances in /accounts/get are."""
+    try:
+        status = plaid.call("/item/get", access_token=access_token).get("status") or {}
+        value = (status.get("transactions") or {}).get("last_successful_update")
+        return utc(datetime.fromisoformat(value)) if value else None
+    except (plaid.PlaidError, ValueError):
+        return None
 
 
 def nearest(items: Iterable[Any], day: date, matches: Callable[[Any], bool]) -> Any | None:
@@ -166,6 +182,17 @@ class Importer:
         account.opening_balance = balance - total
 
 
+def match_balances(db: Session, connection: BankConnection, importer: Importer | None = None) -> None:
+    """Make each linked account show the bank's saved balance."""
+    importer = importer or Importer(db, connection.user_id)
+    rows = db.execute(select(Account, BankAccount).join(BankAccount, BankAccount.account_id == Account.id).where(BankAccount.connection_id == connection.id, Account.is_archived.is_(False)))
+    for account, bank_account in rows:
+        # Credit left on a card says nothing about what is owed.
+        balance = bank_account.balance if bank_account.balance is not None or bank_account.account_type == "credit card" else bank_account.available
+        if balance is not None:
+            importer.match_balance(account, balance)
+
+
 def sync_connection(db: Session, connection: BankConnection) -> None:
     if not connection.access_token or connection.status == "choose":
         return
@@ -173,6 +200,7 @@ def sync_connection(db: Session, connection: BankConnection) -> None:
     db.commit()  # Hold no database connection while waiting for Plaid.
     now = datetime.now(timezone.utc)
     try:
+        as_of = cached_balances_time(token)
         accounts = plaid.call("/accounts/get", access_token=token)["accounts"]
         changed, removed, next_cursor = plaid.transaction_updates(token, cursor)
     except plaid.PlaidError as error:
@@ -187,7 +215,7 @@ def sync_connection(db: Session, connection: BankConnection) -> None:
     if not current or current.cursor != cursor:
         db.commit()  # Disconnected, or another update got here first.
         return
-    linked = save_accounts(db, current, accounts)
+    linked = save_accounts(db, current, accounts, as_of)
     active = {account.id: account for account in db.scalars(select(Account).where(Account.user_id == current.user_id, Account.is_archived.is_(False)))}
     importer = Importer(db, current.user_id)
     for item in sorted(changed, key=lambda item: item["date"]):
@@ -198,9 +226,8 @@ def sync_connection(db: Session, connection: BankConnection) -> None:
         importer.remove(plaid_id)
     db.flush()
     importer.pair_transfers()
-    for bank_account in linked.values():
-        if bank_account.account_id in active and bank_account.balance is not None:
-            importer.match_balance(active[bank_account.account_id], bank_account.balance)
+    db.flush()
+    match_balances(db, current, importer)
     current.cursor = next_cursor or None
     current.status = "active"
     current.checked_at = current.synced_at = now

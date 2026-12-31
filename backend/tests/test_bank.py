@@ -33,6 +33,9 @@ class FakePlaid:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.fail: dict[str, str] = {}
         self.finished = True
+        self.live: dict[str, tuple[str | None, str | None]] = {}  # Live (available, current) by account key.
+        self.updated_at: datetime | None = None  # When the cached balances are from. None means just now.
+        self.delay = 0.0
 
     def account(self, key: str, name: str, kind: str, subtype: str, balance: str) -> dict[str, Any]:
         return {"account_id": f"{self.name}-{key}", "name": name, "mask": "1234", "type": kind, "subtype": subtype, "balances": {"current": Decimal(balance), "available": None, "iso_currency_code": "USD"}}
@@ -44,10 +47,16 @@ class FakePlaid:
         primary = next((item for item in ("TRANSFER_IN", "TRANSFER_OUT", "LOAN_PAYMENTS", "GENERAL_MERCHANDISE", "FOOD_AND_DRINK", "INCOME") if code.startswith(item)), code)
         return {"transaction_id": f"{self.name}-{key}", "account_id": f"{self.name}-{account}", "amount": Decimal(amount), "date": day, "authorized_date": None, "name": name, "merchant_name": None, "pending": pending, "pending_transaction_id": f"{self.name}-{was}" if was else None, "personal_finance_category": {"primary": primary, "detailed": code}}
 
+    def live_balances(self, item: dict[str, Any]) -> dict[str, Decimal | None]:
+        available, current = self.live.get(item["account_id"].rsplit("-", 1)[1], (None, str(item["balances"]["current"])))
+        return {"available": None if available is None else Decimal(available), "current": None if current is None else Decimal(current)}
+
     def __call__(self, path: str, **body: Any) -> dict[str, Any]:
         self.calls.append((path, body))
-        if path in self.fail:
-            raise plaid.PlaidError(self.fail[path])
+        token = str(body.get("access_token", ""))
+        code = self.fail.get(path) or self.fail.get(f"{path} {token.rsplit('-', 1)[-1]}")  # "path 2" fails only for the second bank.
+        if code:
+            raise plaid.PlaidError(code)
         if path == "/link/token/create":
             return {"link_token": f"link-{self.name}", "hosted_link_url": "https://secure.plaid.com/hl/test"}
         if path == "/link/token/get":
@@ -56,9 +65,15 @@ class FakePlaid:
         if path == "/item/public_token/exchange":
             number = sum(item[0] == path for item in self.calls)
             return {"access_token": f"access-{self.kind}-{self.name}-{number}", "item_id": f"item-{self.name}-{number}"}
-        if path == "/accounts/get":
+        if path == "/item/get":
+            return {"status": {"transactions": {"last_successful_update": (self.updated_at or datetime.now(timezone.utc)).isoformat()}}}
+        if path in {"/accounts/get", "/accounts/balance/get"}:
+            accounts = self.accounts
+            if path == "/accounts/balance/get":
+                time.sleep(self.delay)
+                accounts = [{**item, "balances": {**item["balances"], **self.live_balances(item)}} for item in accounts]
             suffix = body["access_token"].rsplit("-", 1)[1]
-            return {"accounts": self.accounts if suffix == "1" else [{**item, "account_id": f"{item['account_id']}-{suffix}"} for item in self.accounts]}
+            return {"accounts": accounts if suffix == "1" else [{**item, "account_id": f"{item['account_id']}-{suffix}"} for item in accounts]}
         if path == "/transactions/sync":
             position = int(body.get("cursor") or 0)
             page = self.batches[position] if position < len(self.batches) else {"added": [], "modified": [], "removed": []}
@@ -261,7 +276,7 @@ def test_only_chosen_emails_can_link(bank: FakePlaid, monkeypatch: pytest.Monkey
     other = client.post("/api/auth/register", json={"email": "bank-stranger@example.com", "display_name": "Other", "password": "a-strong-password-123"}).json()["access_token"]
     client.cookies.clear()
     stranger = {"Authorization": f"Bearer {other}"}
-    assert ok(client.get("/api/bank", headers=stranger)) == {"available": False, "test_mode": False, "waiting": False, "message": None, "connections": []}
+    assert ok(client.get("/api/bank", headers=stranger)) == {"available": False, "test_mode": False, "waiting": False, "message": None, "live_calls_this_month": 0, "connections": []}
     assert client.post("/api/bank/link", headers=stranger, json={}).status_code == 403
     monkeypatch.setattr(settings, "bank_link_emails", settings.bank_link_emails + ",bank-stranger@example.com")
     assert client.delete(f"/api/bank/connections/{connection['id']}", headers=stranger).status_code == 404
