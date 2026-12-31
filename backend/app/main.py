@@ -62,6 +62,13 @@ def health() -> dict[str, str]:
     return {"status": "ok", "environment": settings.environment}
 
 
+@app.get("/health/db")
+def database_health(db: Session = Depends(get_db)) -> dict[str, str]:
+    """Read from the database so the scheduled job counts as activity and Supabase does not pause the project."""
+    db.scalar(select(User.id).limit(1))
+    return {"status": "ok"}
+
+
 @app.get("/api/export")
 def export_finances(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     records = {"accounts": db.scalars(select(Account).where(Account.user_id == user.id)).all(), "transactions": db.scalars(select(Transaction).where(Transaction.user_id == user.id)).all(), "budgets": db.scalars(select(Budget).where(Budget.user_id == user.id)).all(), "loans": db.scalars(select(Loan).where(Loan.user_id == user.id)).all(), "loan_payments": db.scalars(select(LoanPayment).where(LoanPayment.user_id == user.id)).all(), "goals": db.scalars(select(Goal).where(Goal.user_id == user.id)).all(), "recurring_bills": db.scalars(select(RecurringBill).where(RecurringBill.user_id == user.id)).all(), "transfers": db.scalars(select(Transfer).where(Transfer.user_id == user.id)).all()}

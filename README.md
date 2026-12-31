@@ -40,3 +40,9 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 The API health check is available at `http://localhost:8000/health` and interactive API documentation at `http://localhost:8000/docs`.
+
+## Keeping the database awake
+
+Supabase pauses free projects after about a week of low activity, and the backend cannot start while the database is paused. The `Keep database awake` workflow calls `/health/db` every four hours, which reads from the database. A failed run means the backend or the database is down.
+
+GitHub turns scheduled workflows off after 60 days without repository activity. If that happens, turn it back on from the Actions tab.
