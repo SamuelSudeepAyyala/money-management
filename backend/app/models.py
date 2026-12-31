@@ -155,5 +155,19 @@ class LoginAttempt(Base):
     attempted_at: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
-# The app creates this table itself on startup, so close it to Supabase's public API at the same moment.
-event.listen(LoginAttempt.__table__, "after_create", DDL("ALTER TABLE login_attempts ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"))
+class WidgetKey(Base):
+    """A read-only key for the iPhone and iPad widgets. Deleting the row cancels the key."""
+
+    __tablename__ = "widget_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(EncryptedString())
+    key_digest: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+
+# The app creates these tables itself on startup, so close them to Supabase's public API at the same moment.
+for table in (LoginAttempt.__table__, WidgetKey.__table__):
+    event.listen(table, "after_create", DDL(f"ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"))

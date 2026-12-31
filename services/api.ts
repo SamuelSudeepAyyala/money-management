@@ -11,6 +11,8 @@ export type ApiRecurringBill = { id: number; name: string; amount: number; categ
 export type FinanceExport = Record<string, unknown>;
 export type ApiGoal = { id: number; name: string; target_amount: number; current_amount: number; target_date?: string };
 
+export type ApiWidgetKey = { id: number; name: string; created_at: string; last_used_on?: string | null };
+
 export const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -38,6 +40,12 @@ export const authApi = {
   login: (email: string, password: string) => startSession("/api/auth/login", { email, password }),
   register: (email: string, password: string, display_name: string) => startSession("/api/auth/register", { email, password, display_name }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }).finally(clearSessionToken)
+};
+
+export const widgetApi = {
+  keys: () => request<ApiWidgetKey[]>("/api/widget-keys"),
+  createKey: (name: string) => request<ApiWidgetKey & { key: string }>("/api/widget-keys", { method: "POST", body: JSON.stringify({ name }) }),
+  cancelKey: (id: number) => request<void>(`/api/widget-keys/${id}`, { method: "DELETE" })
 };
 
 export const financeApi = {

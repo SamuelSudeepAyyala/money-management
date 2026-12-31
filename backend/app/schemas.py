@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -174,3 +174,81 @@ class RecurringBillStatusCreate(BaseModel):
         if self.status != "skipped" and self.next_due is None:
             raise ValueError("next_due is required unless the bill is skipped")
         return self
+
+
+class WidgetKeyCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=60)
+
+
+class WidgetKeyResponse(WidgetKeyCreate):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    created_at: datetime
+    last_used_on: date | None = None
+
+
+class WidgetKeyCreated(WidgetKeyResponse):
+    key: str
+
+
+class WidgetCategory(BaseModel):
+    name: str
+    amount: Decimal
+
+
+class WidgetBill(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str
+    category: str
+    amount: Decimal
+    next_due: date
+
+
+class WidgetTransaction(BaseModel):
+    name: str
+    category: str
+    type: Literal["expense", "income", "transfer"]
+    amount: Decimal
+    date: date
+
+
+class WidgetAccount(BaseModel):
+    name: str
+    balance: Decimal
+
+
+class WidgetBudget(BaseModel):
+    category: str
+    limit: Decimal
+    spent: Decimal | None
+
+
+class WidgetGoal(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str
+    target_amount: Decimal
+    current_amount: Decimal
+
+
+class WidgetLoan(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str
+    remaining_balance: Decimal
+    minimum_payment: Decimal
+
+
+class WidgetSummary(BaseModel):
+    balance: Decimal
+    trend: list[Decimal]
+    accounts: list[WidgetAccount]
+    income: Decimal
+    spending: Decimal
+    margin: Decimal
+    savings_rate: int
+    categories: list[WidgetCategory]
+    budgets: list[WidgetBudget]
+    bills: list[WidgetBill]
+    recent: list[WidgetTransaction]
+    goals: list[WidgetGoal]
+    loans: list[WidgetLoan]

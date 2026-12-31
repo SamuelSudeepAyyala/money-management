@@ -27,6 +27,12 @@ When the backend is deployed, set `NEXT_PUBLIC_API_URL` before building the fron
 
 With the API URL configured, all supported finance records are loaded from the authenticated backend and scoped to the signed-in user. Use the download action in the top bar for a manual JSON backup.
 
+## iPhone and iPad widgets
+
+The widgets run in the free Scriptable app. In MoneyFlow, open the profile menu and choose **iPhone & iPad widgets** for the script (`public/moneyflow-widget.js`) and a key for each device. Type one of these words as the widget's Parameter to choose what it shows: `overview`, `transactions`, `budgets`, `balances`, `spending`, `bills` or `goals`.
+
+A widget key can only read `/api/widget/summary`. The database stores a digest of it, never the key, and cancelling it in MoneyFlow stops it at once.
+
 ## Backend development
 
 ```bash
