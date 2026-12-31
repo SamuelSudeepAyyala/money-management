@@ -118,14 +118,13 @@ class Importer:
             link.pending = item["pending"]
             link.moves_own_money = moves_own_money(primary, detailed)
             saved = link.transaction
+            if link.imported_name is None:
+                return  # The user typed this entry, so the bank never changes it.
             if saved:
-                saved.amount, saved.transaction_type = amount, kind
-                if link.imported_name is not None:
-                    saved.occurred_on = day
-                    if (saved.name, saved.category) == (link.imported_name, link.imported_category):
-                        saved.name, saved.category = name, category
-            if link.imported_name is not None:
-                link.imported_name, link.imported_category = name, category
+                saved.amount, saved.transaction_type, saved.occurred_on = amount, kind, day
+                if (saved.name, saved.category) == (link.imported_name, link.imported_category):
+                    saved.name, saved.category = name, category
+            link.imported_name, link.imported_category = name, category
             return
 
         link = self.links[lookup] = BankTransaction(user_id=self.user_id, account_id=account.id, plaid_lookup=lookup, pending=item["pending"], moves_own_money=moves_own_money(primary, detailed))
@@ -144,7 +143,8 @@ class Importer:
 
     def pair_transfers(self) -> None:
         """Turn money that left one linked account and reached another into a transfer, so it isn't counted as spending and income."""
-        halves = [link for link in self.links.values() if link.moves_own_money and not link.pending and link.transaction and link.transaction.name == link.imported_name]
+        # A transfer has no category of its own, so entries the user typed or edited stay as they are.
+        halves = [link for link in self.links.values() if link.moves_own_money and not link.pending and link.transaction and (link.transaction.name, link.transaction.category) == (link.imported_name, link.imported_category) and not link.transaction.notes]
         incoming = {id(link.transaction): link for link in halves if link.transaction.transaction_type == "income"}
         for sent in sorted((link for link in halves if link.transaction.transaction_type == "expense"), key=lambda link: link.transaction.occurred_on):
             paid = sent.transaction
