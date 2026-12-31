@@ -12,7 +12,7 @@ os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough"
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 from app.db import Base, SessionLocal, engine
 from app.main import app
@@ -287,3 +287,19 @@ def test_export_contains_only_own_transfers() -> None:
         assert len(exported) == 1
         for field in ("id", "from_account_id", "to_account_id", "amount", "occurred_on", "note"):
             assert exported[0][field] == expected[field]
+
+
+def test_database_health_reads_the_database_and_returns_no_records() -> None:
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = client.get("/health/db")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert any("FROM users" in statement for statement in statements)
