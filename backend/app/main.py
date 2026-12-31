@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import Depends, FastAPI, HTTPException, Response, status
@@ -377,6 +377,17 @@ def update_recurring_bill(bill_id: int, payload: RecurringBillCreate, user: User
     return bill
 
 
+def advance_due_date(due: date, frequency: str) -> date:
+    """Move a due date forward one billing period, clamping to the last day of shorter months."""
+    if frequency == "weekly":
+        return due + timedelta(days=7)
+    if frequency == "yearly":
+        year, month = due.year + 1, due.month
+    else:
+        year, month = due.year + due.month // 12, due.month % 12 + 1
+    return date(year, month, min(due.day, monthrange(year, month)[1]))
+
+
 @app.post("/api/recurring-bills/{bill_id}/pay", response_model=RecurringBillResponse)
 def pay_recurring_bill(bill_id: int, payload: RecurringBillPaymentCreate, user: User = Depends(current_user), db: Session = Depends(get_db)) -> RecurringBill:
     bill = db.scalar(select(RecurringBill).where(RecurringBill.id == bill_id, RecurringBill.user_id == user.id, RecurringBill.is_archived.is_(False)))
@@ -388,15 +399,7 @@ def pay_recurring_bill(bill_id: int, payload: RecurringBillPaymentCreate, user: 
     transaction = Transaction(user_id=user.id, account_id=account.id, transaction_type="expense", amount=bill.amount, name=bill.name, category=bill.category, occurred_on=payload.occurred_on, notes="Recurring bill payment")
     next_due = bill.next_due
     while next_due <= payload.occurred_on:
-        if bill.frequency == "weekly":
-            next_due = next_due.fromordinal(next_due.toordinal() + 7)
-        elif bill.frequency == "yearly":
-            next_year = next_due.year + 1
-            next_due = date(next_year, next_due.month, min(next_due.day, monthrange(next_year, next_due.month)[1]))
-        else:
-            next_month = next_due.month % 12 + 1
-            next_year = next_due.year + (1 if next_due.month == 12 else 0)
-            next_due = date(next_year, next_month, min(next_due.day, monthrange(next_year, next_month)[1]))
+        next_due = advance_due_date(next_due, bill.frequency)
     bill.next_due = next_due
     bill.last_status = "paid"
     bill.last_occurrence = payload.occurred_on
@@ -415,7 +418,7 @@ def update_recurring_bill_status(bill_id: int, payload: RecurringBillStatusCreat
         raise HTTPException(status_code=409, detail="This bill occurrence already has a status")
     bill.last_status = payload.status
     bill.last_occurrence = payload.occurrence_on
-    bill.next_due = payload.next_due
+    bill.next_due = advance_due_date(bill.next_due, bill.frequency) if payload.status == "skipped" else payload.next_due
     db.commit()
     db.refresh(bill)
     return bill
