@@ -1,5 +1,7 @@
 import os
 import sys
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,8 +12,9 @@ os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough"
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.db import Base, engine
+from app.db import Base, SessionLocal, engine
 from app.main import app
+from app.models import RecurringBill, Transaction
 
 
 Base.metadata.drop_all(bind=engine)
@@ -97,3 +100,42 @@ def test_register_login_and_private_records() -> None:
 def test_bad_password_is_rejected() -> None:
     response = client.post("/api/auth/login", json={"email": "sam@example.com", "password": "wrong-password"})
     assert response.status_code == 401
+
+
+def test_insurance_bill_payment_keeps_finances_loadable() -> None:
+    registered = client.post("/api/auth/register", json={"email": "insurance@example.com", "display_name": "Insured", "password": "a-strong-password-123"})
+    headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+    account_id = client.post("/api/accounts", headers=headers, json={"name": "Checking", "account_type": "checking", "currency": "USD", "opening_balance": "500.00"}).json()["id"]
+    bill = client.post("/api/recurring-bills", headers=headers, json={"name": "Car insurance", "amount": "120.00", "category": "Insurance", "frequency": "monthly", "next_due": "2026-09-15"})
+    assert bill.status_code == 201
+    assert client.post(f"/api/recurring-bills/{bill.json()['id']}/pay", headers=headers, json={"account_id": account_id, "occurred_on": "2026-09-15"}).status_code == 200
+
+    for path in ("accounts", "transactions", "transfers", "budgets", "loans", "goals", "recurring-bills"):
+        assert client.get(f"/api/{path}", headers=headers).status_code == 200, path
+    transaction = client.get("/api/transactions", headers=headers).json()[0]
+    assert (transaction["name"], transaction["category"]) == ("Car insurance", "Insurance")
+
+    edited = client.put(f"/api/transactions/{transaction['id']}", headers=headers, json={**transaction, "amount": "125.00"})
+    assert edited.status_code == 200 and edited.json()["category"] == "Insurance"
+    assert client.delete(f"/api/transactions/{transaction['id']}", headers=headers).status_code == 204
+    assert client.get("/api/transactions", headers=headers).json() == []
+
+
+def test_stored_records_with_unlisted_categories_still_load() -> None:
+    registered = client.post("/api/auth/register", json={"email": "legacy@example.com", "display_name": "Legacy", "password": "a-strong-password-123"})
+    headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+    account_id = client.post("/api/accounts", headers=headers, json={"name": "Checking"}).json()["id"]
+    user_id = registered.json()["user"]["id"]
+    with SessionLocal() as db:
+        db.add(Transaction(user_id=user_id, account_id=account_id, transaction_type="expense", amount=Decimal("10.00"), name="Old entry", category="Retired category", occurred_on=date(2026, 9, 1)))
+        db.add(RecurringBill(user_id=user_id, name="Old bill", amount=Decimal("10.00"), category="Retired category", frequency="monthly", next_due=date(2026, 9, 1)))
+        db.commit()
+
+    for path in ("transactions", "recurring-bills"):
+        response = client.get(f"/api/{path}", headers=headers)
+        assert response.status_code == 200 and response.json()[0]["category"] == "Retired category"
+
+    new_transaction = {"account_id": account_id, "transaction_type": "expense", "amount": "10.00", "name": "New", "category": "Retired category"}
+    new_bill = {"name": "New", "amount": "10.00", "category": "Retired category", "frequency": "monthly", "next_due": "2026-10-01"}
+    assert client.post("/api/transactions", headers=headers, json=new_transaction).status_code == 422
+    assert client.post("/api/recurring-bills", headers=headers, json=new_bill).status_code == 422

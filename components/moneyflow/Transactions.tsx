@@ -7,7 +7,7 @@ import { Transaction } from "./types";
 function categoryIcon(transaction: Transaction) {
   if (transaction.type === "income") return "↗";
   if (transaction.type === "transfer") return "⇄";
-  const icons: Record<string, string> = { Housing: "⌂", "Food & groceries": "✣", "Dining out": "♨", Transportation: "➜", Shopping: "◇", Subscriptions: "↻", Utilities: "ϟ", Healthcare: "＋", Education: "▤", "Personal care": "✧", "Gifts & donations": "♡", Entertainment: "▶" };
+  const icons: Record<string, string> = { Housing: "⌂", "Food & groceries": "✣", "Dining out": "♨", Transportation: "➜", Shopping: "◇", Subscriptions: "↻", Utilities: "ϟ", Insurance: "☂", Healthcare: "＋", Education: "▤", "Personal care": "✧", "Gifts & donations": "♡", Entertainment: "▶" };
   return icons[transaction.category] || "•";
 }
 

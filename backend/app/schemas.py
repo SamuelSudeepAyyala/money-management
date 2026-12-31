@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
-EXPENSE_CATEGORIES = {"Housing", "Food & groceries", "Dining out", "Transportation", "Shopping", "Subscriptions", "Utilities", "Healthcare", "Education", "Personal care", "Gifts & donations", "Entertainment", "Other"}
+EXPENSE_CATEGORIES = {"Housing", "Food & groceries", "Dining out", "Transportation", "Shopping", "Subscriptions", "Utilities", "Insurance", "Healthcare", "Education", "Personal care", "Gifts & donations", "Entertainment", "Other"}
 INCOME_CATEGORIES = {"Salary", "Freelance", "Business income", "Interest", "Dividends", "Refund", "Gift", "Government benefit", "Other income"}
 
 
@@ -59,7 +59,7 @@ class TransferResponse(TransferCreate):
     id: int
 
 
-class TransactionCreate(BaseModel):
+class TransactionBase(BaseModel):
     account_id: int
     transaction_type: str = Field(pattern="^(expense|income)$")
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
@@ -68,6 +68,8 @@ class TransactionCreate(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     occurred_on: date = date.today()
 
+
+class TransactionCreate(TransactionBase):
     @model_validator(mode="after")
     def validate_category_for_type(self) -> "TransactionCreate":
         allowed = INCOME_CATEGORIES if self.transaction_type == "income" else EXPENSE_CATEGORIES
@@ -76,7 +78,9 @@ class TransactionCreate(BaseModel):
         return self
 
 
-class TransactionResponse(TransactionCreate):
+# Extends the base, not TransactionCreate: a stored category that is no longer
+# offered must not stop the whole list from loading.
+class TransactionResponse(TransactionBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
 
@@ -130,7 +134,7 @@ class GoalResponse(GoalCreate):
     id: int
 
 
-class RecurringBillCreate(BaseModel):
+class RecurringBillBase(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     category: str = Field(default="Other", max_length=80)
@@ -138,7 +142,16 @@ class RecurringBillCreate(BaseModel):
     next_due: date
 
 
-class RecurringBillResponse(RecurringBillCreate):
+class RecurringBillCreate(RecurringBillBase):
+    @model_validator(mode="after")
+    def validate_category(self) -> "RecurringBillCreate":
+        # Paying a bill records an expense with the bill's category.
+        if self.category not in EXPENSE_CATEGORIES:
+            raise ValueError("Choose a valid category for this bill")
+        return self
+
+
+class RecurringBillResponse(RecurringBillBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
     last_status: str | None = None
