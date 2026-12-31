@@ -252,3 +252,46 @@ class WidgetSummary(BaseModel):
     recent: list[WidgetTransaction]
     goals: list[WidgetGoal]
     loans: list[WidgetLoan]
+
+
+class BankLinkCreate(BaseModel):
+    connection_id: int | None = None
+
+
+class BankLinkResponse(BaseModel):
+    url: str
+
+
+class BankAccountChoice(BaseModel):
+    id: int
+    action: Literal["new", "existing", "skip"]
+    account_id: int | None = None
+
+
+class BankAccountChoices(BaseModel):
+    choices: list[BankAccountChoice] = Field(max_length=100)
+
+
+class BankAccountResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    name: str
+    mask: str | None
+    account_type: str
+    account_id: int | None
+
+
+class BankConnectionResponse(BaseModel):
+    id: int
+    institution: str
+    status: str
+    synced_at: datetime | None
+    accounts: list[BankAccountResponse]
+
+
+class BankStateResponse(BaseModel):
+    available: bool
+    test_mode: bool = False
+    waiting: bool = False
+    message: str | None = None
+    connections: list[BankConnectionResponse] = []

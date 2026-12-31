@@ -1,0 +1,13 @@
+CREATE TABLE IF NOT EXISTS bank_connections (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, status VARCHAR(20) NOT NULL, item_lookup VARCHAR(64), institution TEXT, institution_lookup VARCHAR(64), access_token TEXT, link_token TEXT, cursor TEXT, checked_at TIMESTAMPTZ, synced_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS ix_bank_connections_user_id ON bank_connections(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_bank_connections_item_lookup ON bank_connections(item_lookup);
+ALTER TABLE bank_connections ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS bank_accounts (id SERIAL PRIMARY KEY, connection_id INTEGER NOT NULL REFERENCES bank_connections(id) ON DELETE CASCADE, account_id INTEGER UNIQUE REFERENCES accounts(id) ON DELETE SET NULL, plaid_lookup VARCHAR(64) NOT NULL UNIQUE, name TEXT NOT NULL, mask TEXT, account_type TEXT NOT NULL, currency TEXT NOT NULL, balance TEXT);
+CREATE INDEX IF NOT EXISTS ix_bank_accounts_connection_id ON bank_accounts(connection_id);
+ALTER TABLE bank_accounts ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS bank_transactions (id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL, transfer_id INTEGER REFERENCES transfers(id) ON DELETE SET NULL, plaid_lookup VARCHAR(64) NOT NULL UNIQUE, pending BOOLEAN NOT NULL, moves_own_money BOOLEAN NOT NULL, imported_name TEXT, imported_category TEXT);
+CREATE INDEX IF NOT EXISTS ix_bank_transactions_user_id ON bank_transactions(user_id);
+CREATE INDEX IF NOT EXISTS ix_bank_transactions_account_id ON bank_transactions(account_id);
+CREATE INDEX IF NOT EXISTS ix_bank_transactions_transaction_id ON bank_transactions(transaction_id);
+CREATE INDEX IF NOT EXISTS ix_bank_transactions_transfer_id ON bank_transactions(transfer_id);
+ALTER TABLE bank_transactions ENABLE ROW LEVEL SECURITY;

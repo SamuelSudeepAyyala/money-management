@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .bank import router as bank_router
 from .login_limit import client_address, finish_login, start_login_attempt
 from .config import settings
 from .db import Base, engine, get_db
@@ -46,6 +47,7 @@ from .widget import router as widget_router
 app = FastAPI(title="MoneyFlow API", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(widget_router)
+app.include_router(bank_router)
 
 
 def attach_auth_cookie(response: Response, token: str) -> None:

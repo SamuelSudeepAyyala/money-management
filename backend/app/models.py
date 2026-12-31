@@ -168,6 +168,62 @@ class WidgetKey(Base):
     last_used_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
 
+class BankConnection(Base):
+    """One sign-in to a bank through Plaid. Status: linking, choose, active, login_required or error."""
+
+    __tablename__ = "bank_connections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    item_lookup: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    institution: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    institution_lookup: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    access_token: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    # Set while the user is on Plaid's sign-in page.
+    link_token: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    cursor: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BankAccount(Base):
+    """An account at the bank. account_id is empty until the user chooses to import it."""
+
+    __tablename__ = "bank_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(ForeignKey("bank_connections.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"), unique=True, nullable=True)
+    plaid_lookup: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(EncryptedString())
+    mask: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    account_type: Mapped[str] = mapped_column(EncryptedString())
+    currency: Mapped[str] = mapped_column(EncryptedString())
+    balance: Mapped[Decimal | None] = mapped_column(EncryptedDecimal(), nullable=True)
+
+
+class BankTransaction(Base):
+    """Remembers which record a bank transaction became, so it is never added twice, even after the user deletes that record."""
+
+    __tablename__ = "bank_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    transaction_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id", ondelete="SET NULL"), index=True, nullable=True)
+    transfer_id: Mapped[int | None] = mapped_column(ForeignKey("transfers.id", ondelete="SET NULL"), index=True, nullable=True)
+    plaid_lookup: Mapped[str] = mapped_column(String(64), unique=True)
+    pending: Mapped[bool] = mapped_column(Boolean)
+    moves_own_money: Mapped[bool] = mapped_column(Boolean)
+    # What the import wrote, to tell whether the user has edited it. Empty when the record was typed by the user.
+    imported_name: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    imported_category: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
+    transaction: Mapped[Transaction | None] = relationship()
+    transfer: Mapped[Transfer | None] = relationship()
+
+
 # The app creates these tables itself on startup, so close them to Supabase's public API at the same moment.
-for table in (LoginAttempt.__table__, WidgetKey.__table__):
+for table in (LoginAttempt.__table__, WidgetKey.__table__, BankConnection.__table__, BankAccount.__table__, BankTransaction.__table__):
     event.listen(table, "after_create", DDL(f"ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"))

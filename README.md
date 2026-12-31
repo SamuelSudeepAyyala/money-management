@@ -33,6 +33,19 @@ The widgets run in the free Scriptable app. In MoneyFlow, open the profile menu 
 
 A widget key can only read `/api/widget/summary`. The database stores a digest of it, never the key, and cancelling it in MoneyFlow stops it at once.
 
+## Linking a bank
+
+The Accounts page can link a bank through [Plaid](https://plaid.com), which then adds transactions and keeps balances equal to the bank's. It stays hidden until the backend has these settings:
+
+- `PLAID_CLIENT_ID` and `PLAID_SECRET`: from the Plaid Dashboard. Sandbox and production have different secrets.
+- `PLAID_ENV`: `sandbox` for fake banks (the default) or `production` for real ones.
+- `BANK_LINK_EMAILS`: the sign-in emails that may link a bank, separated by commas. Every linked bank uses up the Plaid plan, so nobody else can.
+- `APP_URL`: where Plaid sends the user back to. The default is the GitHub Pages address.
+
+Signing in happens on Plaid's own page, so MoneyFlow never sees the bank password. The access token is stored encrypted. Plaid calls `/api/bank/webhook` when there is something new, and MoneyFlow also checks when the app or a widget is opened and the last check is over six hours old.
+
+Test banks only go into new accounts whose names start with "Test". Disconnecting a test bank deletes those accounts.
+
 ## Backend development
 
 ```bash

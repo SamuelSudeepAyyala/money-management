@@ -1,0 +1,15 @@
+.bank-panel{grid-column:1/-1}
+.bank-panel .auth-error{margin:14px 0}
+.bank-note,.bank-warning{background:#fff7e6;color:#8a5a00;border-radius:8px;padding:10px 12px;margin:14px 0 0;font-size:12px;line-height:1.5}
+.bank-connection{border-top:1px solid var(--line);padding:16px 0;margin-top:16px}
+.bank-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bank-title strong,.bank-title small{display:block}
+.bank-title strong{font-size:13px}
+.bank-title small,.bank-accounts,.bank-hint{color:var(--muted);font-size:11px;line-height:1.5}
+.bank-title small{margin-top:3px}
+.bank-accounts{margin:8px 0 0}
+.bank-choose p{color:var(--muted);font-size:12px;line-height:1.5;margin:12px 0}
+.bank-choose label{display:block;font-size:12px;font-weight:700;color:#65708a;margin:12px 0}
+.bank-choose select{display:block;width:100%;border:1px solid var(--line);border-radius:8px;padding:11px;margin-top:7px;font:16px 'DM Sans';color:var(--ink);background:#fff}
+.bank-panel>.primary-button{margin-top:16px}
+.bank-hint{margin:12px 0 0}

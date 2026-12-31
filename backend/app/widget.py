@@ -2,11 +2,12 @@ import secrets
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .bank_sync import stale_connections, sync_in_background
 from .db import get_db
 from .dependencies import bearer, current_user
 from .encryption import lookup_digest
@@ -63,8 +64,10 @@ def cancel_widget_key(key_id: int, user: User = Depends(current_user), db: Sessi
 
 
 @router.get("/api/widget/summary", response_model=WidgetSummary)
-def widget_summary(today: date, user: User = Depends(widget_user), db: Session = Depends(get_db)) -> dict[str, object]:
+def widget_summary(today: date, background: BackgroundTasks, user: User = Depends(widget_user), db: Session = Depends(get_db)) -> dict[str, object]:
     """Everything the widgets show, for the month of `today`, which is the device's own date."""
+    for connection_id in stale_connections(db, user.id):
+        background.add_task(sync_in_background, connection_id)
     accounts = db.scalars(select(Account).where(Account.user_id == user.id).order_by(Account.id)).all()
     transactions = db.scalars(select(Transaction).where(Transaction.user_id == user.id)).all()
     transfers = db.scalars(select(Transfer).where(Transfer.user_id == user.id)).all()
