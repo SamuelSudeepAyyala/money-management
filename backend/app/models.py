@@ -124,6 +124,9 @@ class RecurringBill(Base):
     category: Mapped[str] = mapped_column(EncryptedString(), default="Other")
     frequency: Mapped[str] = mapped_column(EncryptedString(), default="monthly")
     next_due: Mapped[date] = mapped_column(EncryptedDate())
+    # The due date the user chose. next_due can differ from it after a short month or a postponement.
+    # Empty on bills saved before this column existed; those are anchored on next_due when first moved.
+    schedule_anchor: Mapped[date | None] = mapped_column(EncryptedDate(), nullable=True)
     last_status: Mapped[str | None] = mapped_column(EncryptedString(), nullable=True)
     last_occurrence: Mapped[date | None] = mapped_column(EncryptedDate(), nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")

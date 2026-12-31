@@ -1,5 +1,6 @@
 import os
 import sys
+from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -11,10 +12,11 @@ os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough"
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from app.db import Base, SessionLocal, engine
 from app.main import app
+from app.migrations import run_startup_migrations
 from app.models import RecurringBill, Transaction
 
 
@@ -172,6 +174,91 @@ def test_skip_and_pay_advance_one_billing_period(bill_headers: dict[str, str], f
     account_id = client.post("/api/accounts", headers=bill_headers, json={"name": "Checking", "account_type": "checking", "currency": "USD", "opening_balance": "100.00"}).json()["id"]
     paid = client.post(f"/api/recurring-bills/{create_bill(bill_headers, frequency, due)}/pay", headers=bill_headers, json={"account_id": account_id, "occurred_on": due})
     assert paid.status_code == 200 and paid.json()["next_due"] == expected
+
+
+def pay_bill(headers: dict[str, str], bill_id: int, occurred_on: str) -> str:
+    account_id = client.post("/api/accounts", headers=headers, json={"name": "Checking", "account_type": "checking", "currency": "USD", "opening_balance": "100.00"}).json()["id"]
+    paid = client.post(f"/api/recurring-bills/{bill_id}/pay", headers=headers, json={"account_id": account_id, "occurred_on": occurred_on})
+    assert paid.status_code == 200
+    return paid.json()["next_due"]
+
+
+def skip_bill(headers: dict[str, str], bill_id: int, occurrence_on: str) -> str:
+    skipped = client.post(f"/api/recurring-bills/{bill_id}/status", headers=headers, json={"status": "skipped", "occurrence_on": occurrence_on})
+    assert skipped.status_code == 200
+    return skipped.json()["next_due"]
+
+
+@pytest.mark.parametrize("move", [pay_bill, skip_bill])
+@pytest.mark.parametrize(("frequency", "dates"), [
+    ("monthly", ["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]),
+    ("monthly", ["2027-12-30", "2028-01-30", "2028-02-29", "2028-03-30"]),
+    ("yearly", ["2028-02-29", "2029-02-28", "2030-02-28", "2031-02-28", "2032-02-29"]),
+])
+def test_bill_returns_to_its_due_day_after_short_months(bill_headers: dict[str, str], move: Callable[[dict[str, str], int, str], str], frequency: str, dates: list[str]) -> None:
+    bill_id = create_bill(bill_headers, frequency, dates[0])
+    for due, expected in zip(dates, dates[1:]):
+        assert move(bill_headers, bill_id, due) == expected
+
+
+@pytest.mark.parametrize(("frequency", "due", "paid_on", "expected"), [
+    ("monthly", "2027-01-31", "2027-01-30", "2027-02-28"),
+    ("monthly", "2027-01-31", "2026-12-15", "2027-02-28"),
+    ("weekly", "2027-01-08", "2027-01-05", "2027-01-15"),
+    ("yearly", "2027-01-15", "2027-01-10", "2028-01-15"),
+    # Late payments still move past every date that has gone by.
+    ("monthly", "2027-01-31", "2027-03-05", "2027-03-31"),
+])
+def test_payment_moves_due_date_when_early_or_late(bill_headers: dict[str, str], frequency: str, due: str, paid_on: str, expected: str) -> None:
+    assert pay_bill(bill_headers, create_bill(bill_headers, frequency, due), paid_on) == expected
+
+
+@pytest.mark.parametrize(("frequency", "due", "postponed_to", "expected"), [
+    ("monthly", "2027-01-15", "2027-01-22", "2027-02-15"),
+    ("monthly", "2027-01-31", "2027-02-07", "2027-02-28"),
+    ("yearly", "2026-12-28", "2027-01-04", "2027-12-28"),
+])
+def test_postponing_moves_only_one_occurrence(bill_headers: dict[str, str], frequency: str, due: str, postponed_to: str, expected: str) -> None:
+    bill_id = create_bill(bill_headers, frequency, due)
+    assert client.post(f"/api/recurring-bills/{bill_id}/status", headers=bill_headers, json={"status": "postponed", "occurrence_on": due, "next_due": postponed_to}).status_code == 200
+    assert pay_bill(bill_headers, bill_id, postponed_to) == expected
+
+
+def test_editing_a_bill_changes_its_due_day_only_with_its_schedule(bill_headers: dict[str, str]) -> None:
+    def edit(bill_id: int, amount: str, frequency: str, next_due: str) -> None:
+        assert client.put(f"/api/recurring-bills/{bill_id}", headers=bill_headers, json={"name": "Bill", "amount": amount, "frequency": frequency, "next_due": next_due}).status_code == 200
+
+    bill_id = create_bill(bill_headers, "monthly", "2027-01-31")
+    assert skip_bill(bill_headers, bill_id, "2027-01-31") == "2027-02-28"
+    edit(bill_id, "12.00", "monthly", "2027-02-28")
+    assert skip_bill(bill_headers, bill_id, "2027-02-28") == "2027-03-31"
+    edit(bill_id, "12.00", "monthly", "2027-03-20")
+    assert skip_bill(bill_headers, bill_id, "2027-03-20") == "2027-04-20"
+
+    weekly_id = create_bill(bill_headers, "weekly", "2027-01-08")
+    assert skip_bill(bill_headers, weekly_id, "2027-01-08") == "2027-01-15"
+    edit(weekly_id, "10.00", "monthly", "2027-01-15")
+    assert skip_bill(bill_headers, weekly_id, "2027-01-15") == "2027-02-15"
+
+
+def test_startup_migration_adds_anchor_to_an_existing_table(tmp_path: Path) -> None:
+    old = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with old.begin() as connection:
+        connection.execute(text("CREATE TABLE recurring_bills (id INTEGER PRIMARY KEY, next_due TEXT)"))
+        connection.execute(text("INSERT INTO recurring_bills (next_due) VALUES ('2027-01-31')"))
+    run_startup_migrations(old)
+    run_startup_migrations(old)
+    with old.connect() as connection:
+        assert connection.execute(text("SELECT next_due, schedule_anchor FROM recurring_bills")).one() == ("2027-01-31", None)
+
+
+def test_bill_saved_before_the_anchor_existed_can_still_be_moved(bill_headers: dict[str, str]) -> None:
+    bill_id = create_bill(bill_headers, "monthly", "2027-01-31")
+    with SessionLocal() as db:
+        db.get(RecurringBill, bill_id).schedule_anchor = None
+        db.commit()
+    assert skip_bill(bill_headers, bill_id, "2027-01-31") == "2027-02-28"
+    assert skip_bill(bill_headers, bill_id, "2027-02-28") == "2027-03-31"
 
 
 def test_postpone_uses_the_requested_date(bill_headers: dict[str, str]) -> None:
