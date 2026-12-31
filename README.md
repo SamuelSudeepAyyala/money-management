@@ -44,6 +44,8 @@ The Accounts page can link a bank through [Plaid](https://plaid.com), which then
 
 Signing in happens on Plaid's own page, so MoneyFlow never sees the bank password. The access token is stored encrypted. Plaid calls `/api/bank/webhook` when there is something new, and MoneyFlow also checks when the app or a widget is opened and the last check is over six hours old.
 
+Once a day Supabase's scheduler also calls `/api/bank/catch-up`, which updates any bank with no successful update in the last 20 hours. The schedule is in `backend/migrations/014_bank_catch_up_schedule.sql`. Run that file only after the backend with this endpoint is deployed.
+
 Test banks only go into new accounts whose names start with "Test". Disconnecting a test bank deletes those accounts.
 
 ## Backend development

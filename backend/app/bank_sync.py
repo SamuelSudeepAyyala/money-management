@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from . import plaid
@@ -16,6 +16,8 @@ from .models import Account, BankAccount, BankConnection, BankTransaction, Trans
 
 MATCH_DAYS = 5
 STALE_AFTER = timedelta(hours=6)
+CATCH_UP_AFTER = timedelta(hours=20)
+CATCH_UP_RETRY = timedelta(minutes=20)
 logger = logging.getLogger(__name__)
 
 
@@ -217,3 +219,29 @@ def stale_connections(db: Session, user_id: int) -> list[int]:
     oldest = datetime.now(timezone.utc) - STALE_AFTER
     connections = db.scalars(select(BankConnection).where(BankConnection.user_id == user_id, BankConnection.status.in_(["active", "error"]))).all()
     return [item.id for item in connections if not item.checked_at or utc(item.checked_at) < oldest]
+
+
+def claim_overdue_connections(db: Session) -> list[int]:
+    """Every user's banks with no successful update lately. Each is marked as checked, so a repeated call finds nothing to do."""
+    now = datetime.now(timezone.utc)
+    claimed = db.scalars(
+        update(BankConnection)
+        .where(
+            BankConnection.status.in_(["active", "error"]),
+            or_(BankConnection.synced_at.is_(None), BankConnection.synced_at < now - CATCH_UP_AFTER),
+            or_(BankConnection.checked_at.is_(None), BankConnection.checked_at < now - CATCH_UP_RETRY),
+        )
+        .values(checked_at=now)
+        .returning(BankConnection.id)
+        .execution_options(synchronize_session=False)
+    ).all()
+    db.commit()
+    return sorted(claimed)
+
+
+def catch_up(connection_ids: list[int]) -> None:
+    for connection_id in connection_ids:
+        try:
+            sync_in_background(connection_id)
+        except Exception as error:  # One bank must not stop the rest. The message could hold bank data, so log only its type.
+            logger.error("Bank catch-up failed: %s", type(error).__name__)
