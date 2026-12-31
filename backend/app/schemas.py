@@ -153,4 +153,11 @@ class RecurringBillPaymentCreate(BaseModel):
 class RecurringBillStatusCreate(BaseModel):
     status: Literal["paid", "skipped", "postponed"]
     occurrence_on: date
-    next_due: date
+    # Ignored for skips: the server advances those by the bill's own frequency.
+    next_due: date | None = None
+
+    @model_validator(mode="after")
+    def require_next_due_unless_skipped(self) -> "RecurringBillStatusCreate":
+        if self.status != "skipped" and self.next_due is None:
+            raise ValueError("next_due is required unless the bill is skipped")
+        return self
