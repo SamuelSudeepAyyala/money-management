@@ -13,6 +13,11 @@ export type ApiGoal = { id: number; name: string; target_amount: number; current
 
 export type ApiWidgetKey = { id: number; name: string; created_at: string; last_used_on?: string | null };
 
+export type ApiBankAccount = { id: number; name: string; mask: string | null; account_type: string; account_id: number | null };
+export type ApiBankConnection = { id: number; institution: string; status: "choose" | "active" | "login_required" | "error"; synced_at: string | null; accounts: ApiBankAccount[] };
+export type ApiBank = { available: boolean; test_mode: boolean; waiting: boolean; message: string | null; connections: ApiBankConnection[] };
+export type BankChoice = { id: number; action: "new" | "existing" | "skip"; account_id?: number };
+
 export const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -46,6 +51,15 @@ export const widgetApi = {
   keys: () => request<ApiWidgetKey[]>("/api/widget-keys"),
   createKey: (name: string) => request<ApiWidgetKey & { key: string }>("/api/widget-keys", { method: "POST", body: JSON.stringify({ name }) }),
   cancelKey: (id: number) => request<void>(`/api/widget-keys/${id}`, { method: "DELETE" })
+};
+
+export const bankApi = {
+  read: () => request<ApiBank>("/api/bank"),
+  link: (connection_id?: number) => request<{ url: string }>("/api/bank/link", { method: "POST", body: JSON.stringify({ connection_id }) }),
+  finish: () => request<ApiBank>("/api/bank/finish", { method: "POST" }),
+  choose: (id: number, choices: BankChoice[]) => request<ApiBank>(`/api/bank/connections/${id}/accounts`, { method: "PUT", body: JSON.stringify({ choices }) }),
+  sync: () => request<ApiBank>("/api/bank/sync", { method: "POST" }),
+  disconnect: (id: number) => request<ApiBank>(`/api/bank/connections/${id}`, { method: "DELETE" })
 };
 
 export const financeApi = {

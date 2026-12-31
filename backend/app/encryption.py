@@ -75,7 +75,7 @@ class EncryptedValue(TypeDecorator, Generic[T]):
 
 
 class EncryptedString(EncryptedValue[str]):
-    pass
+    cache_ok = True  # SQLAlchemy does not read this from a parent class
 
 
 class EncryptedDecimal(EncryptedValue[Decimal]):

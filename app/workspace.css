@@ -9,3 +9,5 @@
 
 /* Open date menus into the available modal space and contain their scroll. */
 .calendar-popover{top:auto;bottom:48px;overscroll-behavior:contain}
+.mobile-tabs{display:none}
+@media(max-width:900px){.mobile-tabs{display:flex;gap:7px;overflow-x:auto;padding:4px 0 2px;scrollbar-width:none}.mobile-tabs::-webkit-scrollbar{display:none}.mobile-tabs button{flex:none;border:1px solid var(--line);border-radius:18px;background:#fff;color:#65708a;font:600 12px 'DM Sans';padding:9px 14px;cursor:pointer}.mobile-tabs .active{background:var(--blue);border-color:var(--blue);color:#fff}}
