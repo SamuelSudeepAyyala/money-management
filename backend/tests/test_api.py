@@ -179,3 +179,24 @@ def test_postpone_uses_the_requested_date(bill_headers: dict[str, str]) -> None:
     assert client.post(url, headers=bill_headers, json={"status": "postponed", "occurrence_on": "2026-01-15"}).status_code == 422
     postponed = client.post(url, headers=bill_headers, json={"status": "postponed", "occurrence_on": "2026-01-15", "next_due": "2026-01-22"})
     assert postponed.status_code == 200 and postponed.json()["next_due"] == "2026-01-22"
+
+
+def test_export_contains_only_own_transfers() -> None:
+    def register_with_transfer(email: str, amount: str, note: str) -> tuple[dict[str, str], dict[str, object]]:
+        token = client.post("/api/auth/register", json={"email": email, "display_name": "Exporter", "password": "a-strong-password-123"}).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        account_ids = [client.post("/api/accounts", headers=headers, json={"name": name, "account_type": "checking", "currency": "USD", "opening_balance": "100.00"}).json()["id"] for name in ("Checking", "Savings")]
+        transfer = client.post("/api/transfers", headers=headers, json={"from_account_id": account_ids[0], "to_account_id": account_ids[1], "amount": amount, "occurred_on": "2026-09-02", "note": note})
+        assert transfer.status_code == 201
+        return headers, transfer.json()
+
+    owner_headers, owner_transfer = register_with_transfer("export-owner@example.com", "10.00", "Owner savings")
+    other_headers, other_transfer = register_with_transfer("export-other@example.com", "20.00", "Other savings")
+
+    for headers, expected in ((owner_headers, owner_transfer), (other_headers, other_transfer)):
+        response = client.get("/api/export", headers=headers)
+        assert response.status_code == 200
+        exported = response.json()["transfers"]
+        assert len(exported) == 1
+        for field in ("id", "from_account_id", "to_account_id", "amount", "occurred_on", "note"):
+            assert exported[0][field] == expected[field]
