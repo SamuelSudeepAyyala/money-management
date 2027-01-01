@@ -190,6 +190,38 @@ def test_card_payment_becomes_one_transfer(bank: FakePlaid) -> None:
     assert [item[0] for item in entries()] == ["Card payment", "Zelle"]
 
 
+def test_a_typed_entry_keeps_its_details_when_the_bank_changes(bank: FakePlaid) -> None:
+    account = ok(client.post("/api/accounts", json={"name": "Mine", "opening_balance": "0.00"}))["id"]
+    typed = ok(client.post("/api/transactions", json={"account_id": account, "transaction_type": "expense", "amount": "20.00", "name": "Dinner", "category": "Dining out", "notes": "With Ana", "occurred_on": "2026-10-04"}))
+    bank.add(bank.tx("1", "20.00", pending=True))
+    connect(existing=account)
+    bank.add(bank.tx("1b", "24.00", was="1"), removed=("1",))
+    ok(client.post("/api/bank/sync"))
+    assert ok(client.get("/api/transactions")) == [typed]
+    bank.add(modified=(bank.tx("1b", "-25.00"),))
+    ok(client.post("/api/bank/sync"))
+    assert ok(client.get("/api/transactions")) == [typed]
+    assert balances()["Mine"] == Decimal("1000.00")
+
+
+@pytest.mark.parametrize("half", ["out", "in"])
+@pytest.mark.parametrize("edit", [{"category": "Refund"}, {"notes": "Paid for the trip"}])
+def test_edited_entries_are_not_turned_into_a_transfer(bank: FakePlaid, edit: dict[str, str], half: str) -> None:
+    payment = {"name": "Payment", "code": "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"}
+    halves = {"out": bank.tx("out", "200.00", **payment), "in": bank.tx("in", "-200.00", account="card", **payment)}
+    bank.add(halves.pop(half))
+    connect()
+    record = ok(client.get("/api/transactions"))[0]
+    if "category" in edit and half == "out":
+        edit = {"category": "Entertainment"}
+    edited = ok(client.put(f"/api/transactions/{record['id']}", json={**record, **edit}))
+    bank.add(*halves.values())
+    ok(client.post("/api/bank/sync"))
+    assert ok(client.get("/api/transfers")) == []
+    assert edited in ok(client.get("/api/transactions")) and len(entries()) == 2
+    assert balances() == {"Checking 1234": Decimal("1000.00"), "Card 1234": Decimal("-50.00")}
+
+
 def test_typed_transfer_is_matched_by_both_halves(bank: FakePlaid) -> None:
     connect()
     accounts = {item["name"]: item["id"] for item in ok(client.get("/api/accounts"))}
