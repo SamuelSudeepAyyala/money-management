@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { authApi } from "./api";
+import { authApi, financeApi, ServerUnreachableError, SessionExpiredError, watchSessionExpiry } from "./api";
 import { clearSessionToken, readSessionToken } from "./session";
 
 const user = { id: 1, email: "sam@example.com", display_name: "Sam" };
@@ -48,7 +48,40 @@ describe("session token", () => {
   it("forgets the token on sign-out even when the backend is unreachable", async () => {
     fetchMock.mockResolvedValueOnce(reply(200, { access_token: "one", user })).mockRejectedValueOnce(new Error("offline"));
     await authApi.login("sam@example.com", "a-strong-password");
-    await expect(authApi.logout()).rejects.toThrow("offline");
+    await expect(authApi.logout()).rejects.toThrow("Can't reach the server");
+    expect(readSessionToken()).toBeNull();
+  });
+
+  it("reports an expired session once when several requests fail together", async () => {
+    const expired = vi.fn(); const stop = watchSessionExpiry(expired);
+    fetchMock.mockResolvedValueOnce(reply(200, { access_token: "one", user })).mockResolvedValue(reply(401));
+    await authApi.login("sam@example.com", "a-strong-password");
+    const results = await Promise.allSettled([financeApi.accounts(), financeApi.goals(), financeApi.loans()]);
+    stop();
+    expect(results.every(result => result.status === "rejected" && result.reason instanceof SessionExpiredError)).toBe(true);
+    expect(expired).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not treat a wrong password as an expired session", async () => {
+    const expired = vi.fn(); const stop = watchSessionExpiry(expired);
+    fetchMock.mockResolvedValueOnce(reply(401, { detail: "Invalid email or password" }));
+    await expect(authApi.login("sam@example.com", "wrong")).rejects.toThrow("Invalid email or password");
+    stop();
+    expect(expired).not.toHaveBeenCalled();
+  });
+
+  it.each([["the connection fails", () => fetchMock.mockRejectedValueOnce(new TypeError("Load failed"))], ["the host answers 502", () => fetchMock.mockResolvedValueOnce(reply(502))]])("keeps the session when %s", async (_, fail) => {
+    fetchMock.mockResolvedValueOnce(reply(200, { access_token: "one", user }));
+    await authApi.login("sam@example.com", "a-strong-password");
+    fail();
+    await expect(authApi.me()).rejects.toBeInstanceOf(ServerUnreachableError);
+    expect(readSessionToken()).toBe("one");
+  });
+
+  it("ends the session here when another tab signs out", async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, { access_token: "one", user }));
+    await authApi.login("sam@example.com", "a-strong-password");
+    window.localStorage.removeItem("moneyflow_session_token");
     expect(readSessionToken()).toBeNull();
   });
 });

@@ -50,8 +50,14 @@ app.include_router(widget_router)
 app.include_router(bank_router)
 
 
+def auth_cookie_options() -> dict[str, object]:
+    # Browsers ignore a reply that clears a cookie without the cross-site settings it was created with.
+    production = settings.environment != "development"
+    return {"path": "/", "httponly": True, "secure": production, "samesite": "none" if production else "lax"}
+
+
 def attach_auth_cookie(response: Response, token: str) -> None:
-    response.set_cookie("moneyflow_access_token", token, httponly=True, secure=settings.environment != "development", samesite="none" if settings.environment != "development" else "lax", max_age=settings.access_token_minutes * 60, path="/")
+    response.set_cookie("moneyflow_access_token", token, max_age=settings.access_token_minutes * 60, **auth_cookie_options())
 
 
 @app.on_event("startup")
@@ -109,7 +115,7 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
 
 @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response) -> None:
-    response.delete_cookie("moneyflow_access_token", path="/")
+    response.delete_cookie("moneyflow_access_token", **auth_cookie_options())
 
 
 @app.get("/api/me", response_model=UserResponse)

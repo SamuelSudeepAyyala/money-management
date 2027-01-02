@@ -20,12 +20,26 @@ export type BankChoice = { id: number; action: "new" | "existing" | "skip"; acco
 
 export const apiBaseUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
+export class SessionExpiredError extends Error { constructor() { super("Your session expired. Sign in again to continue."); } }
+export class ServerUnreachableError extends Error { constructor() { super("Can't reach the server. Check your connection and try again."); } }
+
+const expiryListeners = new Set<() => void>();
+export function watchSessionExpiry(listener: () => void): () => void {
+  expiryListeners.add(listener);
+  return () => { expiryListeners.delete(listener); };
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = readSessionToken();
-  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers } });
+  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers } }).catch(() => { throw new ServerUnreachableError(); });
   if (!response.ok) {
-    // Only drop the token this request used, so a late reply can't sign out a newer session.
-    if (response.status === 401 && token && token === readSessionToken()) clearSessionToken();
+    // Signing in answers 401 for a wrong password, which says nothing about the session.
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
+      // Only end the session this request used, so a late reply can't sign out a newer one.
+      if (token === readSessionToken()) { clearSessionToken(); expiryListeners.forEach(listener => listener()); }
+      throw new SessionExpiredError();
+    }
+    if ([502, 503, 504].includes(response.status)) throw new ServerUnreachableError();
     const body = await response.json().catch(() => null) as { detail?: string } | null;
     throw new Error(body?.detail || "The request could not be completed.");
   }

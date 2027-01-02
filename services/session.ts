@@ -9,8 +9,8 @@ export function readSessionToken(): string | null {
 }
 
 export function saveSessionToken(token: string): void {
-  memoryToken = token;
-  try { window.localStorage.setItem(STORAGE_KEY, token); } catch { /* memoryToken is used instead */ }
+  // Not kept in memory when stored, so signing out in one tab also ends the others.
+  try { window.localStorage.setItem(STORAGE_KEY, token); memoryToken = null; } catch { memoryToken = token; }
 }
 
 export function clearSessionToken(): void {
