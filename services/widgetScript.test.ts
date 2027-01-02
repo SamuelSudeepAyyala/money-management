@@ -43,6 +43,17 @@ describe("Scriptable widget", () => {
     vi.setSystemTime(new Date(2026, 9, 17));
     expect(widgetText((await runWidgetScript({ family: "medium", keychain, reply: { status: 502, body: {} } })).widget)).toContain("as of Oct 15");
   });
+  it("warns when a bank needs sign-in or stopped updating, wherever its numbers show", async () => {
+    const signIn = { bank: "Wells Fargo", problem: "sign_in" }; const stopped = { bank: "First National Bank", problem: "not_updating" };
+    for (const view of ["overview", "transactions", "budgets", "balances", "spending"]) for (const family of ["small", "medium", "large", "extraLarge"]) expect(await show(view, family, { ...summary, bank_problems: [signIn] })).toContain("Sign in: Wells Fargo");
+    expect(await show("balances", "small", { ...summary, bank_problems: [stopped] })).toContain("Not updating: First N…");
+    expect(await show("balances", "small", { ...summary, bank_problems: [stopped, signIn] })).toContain("2 banks need attention");
+  });
+  it("leaves the bank warning out of views that no bank feeds", async () => { for (const view of ["bills", "goals"]) expect(await show(view, "small", { ...summary, bank_problems: [{ bank: "Chase", problem: "sign_in" }] })).toEqual(await show(view, "small")); });
+  it("keeps the bank warning when offline", async () => {
+    const keychain = withKey(); await runWidgetScript({ family: "small", keychain, reply: { status: 200, body: { ...summary, bank_problems: [{ bank: "Chase", problem: "sign_in" }] } } });
+    expect(widgetText((await runWidgetScript({ family: "small", keychain })).widget)).toContain("Sign in: Chase");
+  });
   it("forgets saved numbers when the key was cancelled", async () => {
     const keychain = withKey(); await runWidgetScript({ family: "small", keychain, reply: { status: 200, body: summary } });
     const { widget } = await runWidgetScript({ family: "small", keychain, reply: { status: 401, body: {} } });

@@ -238,6 +238,11 @@ class WidgetLoan(BaseModel):
     minimum_payment: Decimal
 
 
+class WidgetBankProblem(BaseModel):
+    bank: str
+    problem: Literal["sign_in", "not_updating"]
+
+
 class WidgetSummary(BaseModel):
     balance: Decimal
     trend: list[Decimal]
@@ -252,6 +257,7 @@ class WidgetSummary(BaseModel):
     recent: list[WidgetTransaction]
     goals: list[WidgetGoal]
     loans: list[WidgetLoan]
+    bank_problems: list[WidgetBankProblem]
 
 
 class BankLinkCreate(BaseModel):

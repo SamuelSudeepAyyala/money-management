@@ -7,7 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .bank_sync import stale_connections, sync_in_background
+from .bank_sync import bank_problems, stale_connections, sync_in_background
 from .db import get_db
 from .dependencies import bearer, current_user
 from .encryption import lookup_digest
@@ -129,4 +129,5 @@ def widget_summary(today: date, background: BackgroundTasks, user: User = Depend
         "recent": sorted(recent, key=lambda item: (item["date"], item["id"]), reverse=True)[:LIST_LIMIT],
         "goals": db.scalars(select(Goal).where(Goal.user_id == user.id).order_by(Goal.id)).all(),
         "loans": db.scalars(select(Loan).where(Loan.user_id == user.id).order_by(Loan.id)).all(),
+        "bank_problems": bank_problems(db, user.id),
     }
