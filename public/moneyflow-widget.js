@@ -155,11 +155,21 @@ function chart(parent, values, width, height) {
   parent.addImage(context.getImage()).applyFittingContentMode();
 }
 
+// A note is { text, tone }: the warning about a bank, or the time of saved numbers. The warning matters more, so it goes first.
+function noteFor(data, asOf) {
+  const problems = data.bank_problems || [];
+  if (problems.length > 1) return { text: `${problems.length} banks need attention`, tone: RED };
+  if (problems.length) return { text: clip(`${problems[0].problem === "sign_in" ? "Sign in" : "Not updating"}: ${problems[0].bank}`, 22), tone: RED };
+  return asOf ? { text: asOf } : undefined;
+}
+
+const toneOf = note => (note.tone ? new Color(note.tone) : MUTED);
+
 function header(parent, title, note) {
   const row = line(parent);
   text(row, title, 12, MUTED, "medium");
   row.addSpacer();
-  if (note) text(row, note, 11, MUTED);
+  if (note) text(row, note.text, 11, toneOf(note), note.tone ? "medium" : "regular");
 }
 
 // A row is { icon, label, value, share, tone }. Only rows with a share get a bar.
@@ -198,7 +208,8 @@ function stat(parent, { icon, title, value, caption, share, tone }, note) {
   parent.addSpacer();
   text(parent, value, 28, INK, "bold");
   parent.addSpacer(1);
-  text(parent, clip(note || caption, 22), 12, tone && !note ? new Color(tone) : MUTED);
+  if (note) text(parent, note.text, 12, toneOf(note));
+  else text(parent, clip(caption, 22), 12, tone ? new Color(tone) : MUTED);
   if (share === undefined) return;
   parent.addSpacer(8);
   bar(parent, share, tone || BLUE, true);
@@ -253,11 +264,13 @@ const VIEWS = {
     all: data => data.categories.map(item => ({ icon: iconOf(item.name), label: item.name, value: money(item.amount), share: item.amount / data.spending }))
   },
   bills: {
+    byHand: true, // No bank feeds this view, so a bank problem is not shown on it.
     title: "Next bills", empty: "No upcoming bills",
     one: data => { const bill = data.bills[0]; const due = dueText(bill); return { icon: iconOf(bill.category), title: due === "Overdue" ? due : `Due ${due.replace("To", "to")}`, value: money(bill.amount), caption: bill.name, tone: due === "Overdue" ? RED : undefined }; },
     all: data => data.bills.map(bill => { const due = dueText(bill); return { icon: iconOf(bill.category), label: bill.name, value: `${due} · ${money(bill.amount)}`, tone: due === "Overdue" ? RED : undefined }; })
   },
   goals: {
+    byHand: true,
     title: "Goals and loans", empty: "No goals or loans yet",
     one: data => {
       if (!data.goals.length) return { icon: "banknote.fill", title: "Loans left", value: money(total(data.loans, "remaining_balance")), caption: plural(data.loans.length, "loan") };
@@ -305,6 +318,7 @@ function build(result, name, size) {
   widget.refreshAfterDate = new Date(Date.now() + (result.retry ? 5 : 30) * 60000);
   const { data, asOf, message } = result;
   const view = VIEWS[name];
+  const note = data && noteFor(view.byHand && size !== "extraLarge" ? {} : data, asOf);
   if (message) {
     text(widget, "MoneyFlow", 15, INK, "bold");
     widget.addSpacer(6);
@@ -316,17 +330,17 @@ function build(result, name, size) {
       header(widget, "Total balance");
       widget.addSpacer(2);
       text(widget, money(data.balance), 28, INK, "bold");
-      if (asOf) text(widget, asOf, 11, MUTED);
+      if (note) text(widget, note.text, 11, toneOf(note));
       widget.addSpacer();
       chart(widget, data.trend.map(Number), 124, 40);
-    } else stat(widget, view.one(data), asOf);
+    } else stat(widget, view.one(data), note);
   } else if (size === "extraLarge") {
     const columns = widget.addStack();
     columns.topAlignContent();
     const left = column(columns);
     columns.addSpacer(32);
     const right = column(columns);
-    balance(left, data, asOf, 64);
+    balance(left, data, note, 64);
     left.addSpacer(16);
     listView(left, data, VIEWS.spending, 3);
     if (name === "overview") {
@@ -335,12 +349,12 @@ function build(result, name, size) {
       listView(right, data, VIEWS.transactions, 3);
     } else listView(right, data, view, 6);
   } else if (name === "overview") {
-    balance(widget, data, asOf, size === "large" ? 64 : 44);
+    balance(widget, data, note, size === "large" ? 64 : 44);
     if (size === "large") {
       widget.addSpacer(16);
       listView(widget, data, VIEWS.spending, 3);
     }
-  } else listView(widget, data, view, size === "medium" ? 3 : 6, asOf);
+  } else listView(widget, data, view, size === "medium" ? 3 : 6, note);
   return widget;
 }
 

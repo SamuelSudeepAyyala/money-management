@@ -18,6 +18,8 @@ MATCH_DAYS = 5
 STALE_AFTER = timedelta(hours=6)
 CATCH_UP_AFTER = timedelta(hours=20)
 CATCH_UP_RETRY = timedelta(minutes=20)
+# A healthy bank can go almost two days between updates if only the daily catch-up reaches it.
+STOPPED_AFTER = timedelta(hours=48)
 logger = logging.getLogger(__name__)
 
 
@@ -246,6 +248,24 @@ def stale_connections(db: Session, user_id: int) -> list[int]:
     oldest = datetime.now(timezone.utc) - STALE_AFTER
     connections = db.scalars(select(BankConnection).where(BankConnection.user_id == user_id, BankConnection.status.in_(["active", "error"]))).all()
     return [item.id for item in connections if not item.checked_at or utc(item.checked_at) < oldest]
+
+
+def bank_problems(db: Session, user_id: int) -> list[dict[str, str]]:
+    """Banks whose numbers can no longer be trusted. Only banks that feed an account the user still sees."""
+    oldest = datetime.now(timezone.utc) - STOPPED_AFTER
+    feeding = select(BankAccount.connection_id).join(Account, BankAccount.account_id == Account.id).where(Account.is_archived.is_(False))
+    connections = db.scalars(
+        select(BankConnection)
+        .where(BankConnection.user_id == user_id, BankConnection.status.in_(["active", "error", "login_required"]), BankConnection.id.in_(feeding))
+        .order_by(BankConnection.id)
+    ).all()
+    problems = []
+    for item in connections:
+        if item.status == "login_required":
+            problems.append({"bank": item.institution or "Your bank", "problem": "sign_in"})
+        elif utc(item.synced_at or item.created_at) < oldest:
+            problems.append({"bank": item.institution or "Your bank", "problem": "not_updating"})
+    return problems
 
 
 def claim_overdue_connections(db: Session) -> list[int]:

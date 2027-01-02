@@ -18,7 +18,7 @@ from app.bank_categories import EXPENSES, INCOME, category_for
 from app.bank_sync import sync_in_background
 from app.config import settings
 from app.db import SessionLocal
-from app.models import BankConnection
+from app.models import Account, BankAccount, BankConnection
 from app.schemas import EXPENSE_CATEGORIES, INCOME_CATEGORIES
 
 
@@ -383,6 +383,35 @@ def set_times(connection_id: int, synced_hours: float, checked_hours: float | No
         connection.checked_at = now - timedelta(hours=synced_hours if checked_hours is None else checked_hours)
         connection.status = status
         db.commit()
+
+
+def widget_problems() -> list[dict[str, str]]:
+    key = ok(client.post("/api/widget-keys", json={"name": "Phone"}))["key"]
+    return ok(client.get("/api/widget/summary?today=2026-10-06", headers={"Authorization": f"Bearer {key}"}))["bank_problems"]
+
+
+@pytest.mark.parametrize(("status", "synced_hours", "expected"), [
+    ("active", 1, []),
+    ("error", 1, []),  # One failed check is not worth a warning: it is tried again.
+    ("active", 47, []),
+    ("error", 49, ["not_updating"]),
+    ("active", 49, ["not_updating"]),
+    ("login_required", 1, ["sign_in"]),
+])
+def test_widget_reports_a_bank_that_stopped_updating(bank: FakePlaid, status: str, synced_hours: float, expected: list[str]) -> None:
+    connection = connect()
+    set_times(connection["id"], synced_hours, checked_hours=0, status=status)
+    assert widget_problems() == [{"bank": "Test Bank", "problem": problem} for problem in expected]
+
+
+def test_widget_ignores_a_bank_that_feeds_no_shown_account(bank: FakePlaid) -> None:
+    connection = connect()
+    set_times(connection["id"], 1, status="login_required")
+    with SessionLocal() as db:
+        for account in db.scalars(select(Account).join(BankAccount, BankAccount.account_id == Account.id).where(BankAccount.connection_id == connection["id"])):
+            account.is_archived = True
+        db.commit()
+    assert widget_problems() == []
 
 
 def catch_up(bank: FakePlaid) -> int:

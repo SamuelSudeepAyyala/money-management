@@ -33,6 +33,8 @@ The widgets run in the free Scriptable app. In MoneyFlow, open the profile menu 
 
 A widget key can only read `/api/widget/summary`. The database stores a digest of it, never the key, and cancelling it in MoneyFlow stops it at once.
 
+When a linked bank needs you to sign in again, or has had no successful update for 48 hours, the widgets fed by banks show a red note such as "Sign in: Chase". After a change to the script, paste the new version into Scriptable on each device. The key stays.
+
 ## Linking a bank
 
 The Accounts page can link a bank through [Plaid](https://plaid.com), which then adds transactions and keeps balances equal to the bank's. It stays hidden until the backend has these settings:
