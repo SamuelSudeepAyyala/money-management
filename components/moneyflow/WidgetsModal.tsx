@@ -4,13 +4,14 @@ import { ApiWidgetKey, widgetApi } from "../../services/api";
 const scriptUrl = "moneyflow-widget.js";
 const messageOf = (cause: unknown) => cause instanceof Error ? cause.message : "Something went wrong. Try again.";
 
-export function WidgetsModal({ onClose, onNotice }: { onClose: () => void; onNotice: (message: string) => void }) {
+export function WidgetsModal({ renewals, onClose, onNotice }: { renewals: number; onClose: () => void; onNotice: (message: string) => void }) {
   const [keys, setKeys] = useState<ApiWidgetKey[]>([]); const [script, setScript] = useState(""); const [newKey, setNewKey] = useState(""); const [error, setError] = useState(""); const [busy, setBusy] = useState(true);
   useEffect(() => {
+    setError("");
     widgetApi.keys().then(setKeys).catch(cause => setError(messageOf(cause))).finally(() => setBusy(false));
     // Loaded ahead of time because Safari only allows copying directly inside a tap.
     fetch(scriptUrl).then(response => { if (!response.ok) throw new Error(); return response.text(); }).then(setScript).catch(() => setError("Could not load the widget script. Reload the page and try again."));
-  }, []);
+  }, [renewals]);
   const copy = async (value: string, label: string) => { try { await navigator.clipboard.writeText(value); onNotice(`${label} copied`); } catch { setError(`Could not copy the ${label.toLowerCase()}. Allow clipboard access and try again.`); } };
   const run = async (action: () => Promise<void>) => { setBusy(true); setError(""); try { await action(); } catch (cause) { setError(messageOf(cause)); } finally { setBusy(false); } };
   const create = (event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const form = event.currentTarget; void run(async () => { const { key, ...saved } = await widgetApi.createKey(String(new FormData(form).get("name"))); setNewKey(key); setKeys(current => [...current, saved]); form.reset(); }); };

@@ -11,11 +11,12 @@ os.environ["DATABASE_URL"] = "sqlite:///./test_moneyflow.db"
 os.environ["JWT_SECRET"] = "test-secret-that-is-long-enough"
 
 import pytest
+from fastapi import Response
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
 
 from app.db import Base, SessionLocal, engine
-from app.main import app
+from app.main import app, attach_auth_cookie
 from app.migrations import run_startup_migrations
 from app.models import RecurringBill, Transaction
 
@@ -303,3 +304,22 @@ def test_database_health_reads_the_database_and_returns_no_records() -> None:
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
     assert any("FROM users" in statement for statement in statements)
+
+
+@pytest.mark.parametrize("environment", ["development", "production"])
+def test_sign_out_clears_the_cookie_with_the_settings_it_was_set_with(environment: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.main import settings
+
+    monkeypatch.setattr(settings, "environment", environment)
+    monkeypatch.setattr(settings, "encryption_key", "")
+    response = Response()
+    attach_auth_cookie(response, "token")
+    created = response.headers["set-cookie"]
+    cleared = client.post("/api/auth/logout").headers["set-cookie"]
+
+    def options(header: str) -> set[str]:
+        return {part.strip().lower() for part in header.split(";")[1:] if not part.strip().lower().startswith(("expires", "max-age"))}
+
+    assert "max-age=0" in cleared.lower()
+    assert options(cleared) == options(created)
+    assert ("samesite=none" in options(cleared)) == (environment == "production")

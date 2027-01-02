@@ -15,11 +15,11 @@ function ChooseAccounts({ connection, accounts, testMode, busy, onSubmit }: { co
   return <form className="bank-choose" onSubmit={submit}><p>Where should each account go?{existing.length > 0 && " If you already track one here, choose it so it isn't counted twice. Its balance will change to match the bank."}</p>{open.map(item => <label key={item.id}>{label(item)}<select name={String(item.id)} defaultValue={existing.length ? "" : "new"} required>{existing.length > 0 && <option value="" disabled>Choose…</option>}<option value="new">Add as a new account</option>{existing.map(account => <option key={account.id} value={account.id}>Use {account.name}</option>)}<option value="skip">Don&apos;t import</option></select></label>)}<button className="primary-button full" type="submit" disabled={busy}>{busy ? "Importing…" : "Start importing"}</button></form>;
 }
 
-export function BankLink({ accounts, onImported, onNotice }: { accounts: Account[]; onImported: () => Promise<void>; onNotice: (message: string) => void }) {
+export function BankLink({ accounts, renewals, onImported, onNotice }: { accounts: Account[]; renewals: number; onImported: () => Promise<void>; onNotice: (message: string) => void }) {
   const [bank, setBank] = useState<ApiBank | null>(null); const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [refreshing, setRefreshing] = useState(false); const [now, setNow] = useState(() => Date.now());
   const run = async (action: () => Promise<void>) => { setBusy(true); setError(""); try { await action(); } catch (cause) { setError(messageOf(cause)); } finally { setBusy(false); } };
   const show = (result: ApiBank) => { setBank(result); if (result.message) setError(result.message); };
-  useEffect(() => { void run(async () => { const result = await bankApi.read(); setBank(result); if (result.waiting) show(await bankApi.finish()); }); }, []);
+  useEffect(() => { void run(async () => { const result = await bankApi.read(); setBank(result); if (result.waiting) show(await bankApi.finish()); }); }, [renewals]);
   // Keeps "Updated 12 minutes ago" and the wait on the Refresh button current.
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 10_000); return () => window.clearInterval(timer); }, []);
   // A refresh started in another tab: look at the saved result until it is done. The server stops reporting it after 90 seconds.
